@@ -48,7 +48,7 @@ iNatObsTracker 可以根据指定的 iNaturalist 用户名和日期范围获取�
 
 以下为 iNatObsTracker 生成的 iNaturalist 观察轨迹，通过奥维地图打开后的效果：
 
-![iNatObsTracker example](./eaxmple.jpg)
+![iNatObsTracker example](./example.jpg)
 
 ## 环境要求
 
