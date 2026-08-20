@@ -32,6 +32,18 @@ iNatObsTracker 可以根据指定的 iNaturalist 用户名和日期范围获取�
 
 - 不抓取 iNaturalist 观察详情网页，因此不会依赖网页 HTML 结构
 
+### 📷 观察照片嵌入 (新功能！)
+
+支持将每条 iNaturalist 观察的第一张照片下载并嵌入到 KMZ 文件中，照片可直接在 Google Earth、奥维地图等支持 KMZ 的软件中查看。
+
+可通过 `--photos` 参数选择照片尺寸：
+
+- `--photos 1`：large.jpg（默认）
+- `--photos 2`：medium.jpg
+- `--photos 3`：small.jpg
+- `--photos 4`：original.jpg
+- `--photos 0`：不下载照片
+
 ## 环境要求
 
 - Python 3.8+

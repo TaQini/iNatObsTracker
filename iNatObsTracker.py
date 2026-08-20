@@ -8,15 +8,28 @@ iNatObsTracker
 根据 iNaturalist 用户名和观察日期范围，
 获取该用户指定日期范围内的所有 observations，
 提取 GPS 坐标和观察时间，
-生成 KML 轨迹。
+生成 KML/KMZ 轨迹。
+
+同时可以选择下载每条 observation 的第一张照片，
+并将照片打包进 KMZ 文件。
 
 Usage
 -----
 
+单日：
+
+    python iNatObsTracker.py USERNAME DATE
+
+例如：
+
+    python iNatObsTracker.py taqini 2026-08-20
+
+
+日期范围：
+
     python iNatObsTracker.py USERNAME START_DATE END_DATE
 
-Example
--------
+例如：
 
     python iNatObsTracker.py taqini 2026-08-20 2026-08-25
 
@@ -25,13 +38,13 @@ Name display
 ------------
 
     --name-mode 1
-        俗名
+        标签显示俗名
 
     --name-mode 2
-        学名
+        标签显示学名
 
     --name-mode 0
-        俗名 | 学名
+        标签显示俗名 + 学名
 
 Default:
 
@@ -45,19 +58,35 @@ Default:
 
     --locale zh-CN
 
-Examples:
 
-    --locale zh-CN
-    --locale en-US
-    --locale zh-TW
+Photos
+------
+
+默认不下载照片：
+
+    --photos 0
+
+下载第一张照片：
+
+    --photos 1
+        large.jpg
+
+    --photos 2
+        medium.jpg
+
+    --photos 3
+        small.jpg
+
+    --photos 4
+        original.jpg
 
 
 Output
 ------
 
-Default:
+默认：
 
-    USERNAME_START_DATE_END_DATE.kml
+    USERNAME_START_DATE_END_DATE.kmz
 
 
 Requirements
@@ -71,6 +100,9 @@ import html
 import re
 import sys
 import time
+import tempfile
+import zipfile
+
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -113,7 +145,7 @@ def parse_args():
 
     parser = argparse.ArgumentParser(
         description=(
-            "Generate a KML track from "
+            "Generate a KML/KMZ track from "
             "iNaturalist observations."
         )
     )
@@ -148,9 +180,11 @@ def parse_args():
 
     parser.add_argument(
         "end_date",
+        nargs="?",
+        default=None,
         help=(
-            "End date, "
-            "format YYYY-MM-DD"
+            "End date, format YYYY-MM-DD. "
+            "If omitted, same as start date."
         ),
     )
 
@@ -187,6 +221,26 @@ def parse_args():
     )
 
     # --------------------------------------------------------
+    # Photos
+    # --------------------------------------------------------
+
+    parser.add_argument(
+        "--photos",
+        type=int,
+        choices=[0, 1, 2, 3, 4],
+        default=0,
+        help=(
+            "Download the first observation photo: "
+            "0=disabled, "
+            "1=large, "
+            "2=medium, "
+            "3=small, "
+            "4=original "
+            "(default: 0)"
+        ),
+    )
+
+    # --------------------------------------------------------
     # Output
     # --------------------------------------------------------
 
@@ -194,7 +248,7 @@ def parse_args():
         "-o",
         "--output",
         help=(
-            "Output KML filename"
+            "Output KMZ filename"
         ),
     )
 
@@ -208,7 +262,7 @@ def parse_args():
         help=(
             "Do not create individual "
             "observation placemarks "
-            "in the KML."
+            "in the KMZ."
         ),
     )
 
@@ -372,22 +426,20 @@ def get_observations(
     while True:
 
         params = {
-            # User
             "user_id": username,
 
-            # Date range
             "d1": start_date,
+
             "d2": end_date,
 
-            # Pagination
             "per_page": PER_PAGE,
+
             "page": page,
 
-            # Chronological order
             "order_by": "observed_on",
+
             "order": "asc",
 
-            # Language
             "locale": locale,
         }
 
@@ -433,7 +485,6 @@ def get_observations(
             f"{len(results)} observations"
         )
 
-        # Last page
         if len(results) < PER_PAGE:
 
             break
@@ -517,8 +568,6 @@ def extract_gps(
 
         return None
 
-    # Validate coordinates
-
     if not (
         -90 <= latitude <= 90
         and
@@ -584,16 +633,11 @@ def get_species_names(
 
         (common_name, scientific_name)
 
-    common_name:
+    The common name comes from:
 
-        iNaturalist preferred_common_name
+        taxon.preferred_common_name
 
-        The API request uses --locale,
-        default zh-CN.
-
-    scientific_name:
-
-        iNaturalist taxon.name
+    and is affected by the API locale.
     """
 
     taxon = observation.get(
@@ -609,10 +653,6 @@ def get_species_names(
         dict,
     ):
 
-        # ----------------------------------------------------
-        # Common name
-        # ----------------------------------------------------
-
         value = taxon.get(
             "preferred_common_name"
         )
@@ -622,10 +662,6 @@ def get_species_names(
             common_name = str(
                 value
             ).strip()
-
-        # ----------------------------------------------------
-        # Scientific name
-        # ----------------------------------------------------
 
         value = taxon.get(
             "name"
@@ -654,13 +690,13 @@ def format_species_name(
 ) -> str:
 
     """
-    name_mode:
+    This controls the Placemark <name> only.
 
         1 = common name
 
         2 = scientific name
 
-        0 = common name + scientific name
+        0 = common + scientific
     """
 
     if name_mode == 1:
@@ -671,12 +707,109 @@ def format_species_name(
 
         return scientific_name
 
-    # name_mode == 0
-
     return (
         f"{common_name} | "
         f"{scientific_name}"
     )
+
+
+# ============================================================
+# Get first photo
+# ============================================================
+
+def get_first_photo_url(
+    observation: Dict[str, Any],
+    photos_mode: int,
+) -> Optional[str]:
+
+    """
+    Get the first observation photo.
+
+    photos_mode:
+
+        0 = disabled
+        1 = large.jpg
+        2 = medium.jpg
+        3 = small.jpg
+        4 = original.jpg
+    """
+
+    if photos_mode == 0:
+
+        return None
+
+    photos = observation.get(
+        "photos"
+    )
+
+    if not isinstance(
+        photos,
+        list,
+    ):
+
+        return None
+
+    if not photos:
+
+        return None
+
+    first_photo = photos[0]
+
+    if not isinstance(
+        first_photo,
+        dict,
+    ):
+
+        return None
+
+    url = first_photo.get(
+        "url"
+    )
+
+    if not url:
+
+        return None
+
+    url = str(
+        url
+    ).strip()
+
+    # --------------------------------------------------------
+    # iNaturalist photo URL
+    #
+    # square.jpg
+    # medium.jpg
+    # large.jpg
+    # original.jpg
+    #
+    # --------------------------------------------------------
+
+    size_map = {
+        1: "large.jpg",
+        2: "medium.jpg",
+        3: "small.jpg",
+        4: "original.jpg",
+    }
+
+    target_name = size_map[
+        photos_mode
+    ]
+
+    # Usually API URL is square.jpg.
+    # Replace the filename suffix.
+    #
+    # Also handle square.jpeg / medium.jpeg etc.
+    #
+
+    url = re.sub(
+        r"/(?:square|small|medium|large|original)"
+        r"\.(?:jpg|jpeg)$",
+        f"/{target_name}",
+        url,
+        flags=re.IGNORECASE,
+    )
+
+    return url
 
 
 # ============================================================
@@ -688,6 +821,7 @@ def collect_track_points(
         Dict[str, Any]
     ],
     name_mode: int,
+    photos_mode: int,
 ) -> List[
     Dict[str, Any]
 ]:
@@ -704,6 +838,8 @@ def collect_track_points(
 
     gps_and_time_count = 0
 
+    photo_count = 0
+
     print()
     print("=" * 60)
     print("Processing observations")
@@ -714,23 +850,19 @@ def collect_track_points(
         start=1,
     ):
 
-        # ----------------------------------------------------
-        # Observation ID
-        # ----------------------------------------------------
-
         observation_id = (
             observation.get("id")
         )
-
-        # ----------------------------------------------------
-        # Names
-        # ----------------------------------------------------
 
         common_name, scientific_name = (
             get_species_names(
                 observation
             )
         )
+
+        # ----------------------------------------------------
+        # Name shown on map
+        # ----------------------------------------------------
 
         species = format_species_name(
             common_name,
@@ -773,6 +905,19 @@ def collect_track_points(
             time_count += 1
 
         # ----------------------------------------------------
+        # First photo
+        # ----------------------------------------------------
+
+        photo_url = get_first_photo_url(
+            observation,
+            photos_mode,
+        )
+
+        if photo_url:
+
+            photo_count += 1
+
+        # ----------------------------------------------------
         # Console output
         # ----------------------------------------------------
 
@@ -809,6 +954,19 @@ def collect_track_points(
                 "    Time: NOT FOUND"
             )
 
+        if photo_url:
+
+            print(
+                f"    Photo: "
+                f"{photo_url}"
+            )
+
+        elif photos_mode != 0:
+
+            print(
+                "    Photo: NOT FOUND"
+            )
+
         # ----------------------------------------------------
         # Only GPS + time enter the track
         # ----------------------------------------------------
@@ -831,12 +989,18 @@ def collect_track_points(
 
                     "time": observation_time,
 
+                    # Name used by Placemark
                     "species": species,
 
-                    "common_name": common_name,
+                    # Always keep both names
+                    "common_name":
+                        common_name,
 
                     "scientific_name":
                         scientific_name,
+
+                    "photo_url":
+                        photo_url,
 
                     "url": (
                         "https://www.inaturalist.org/"
@@ -883,6 +1047,13 @@ def collect_track_points(
         f"GPS + time               : "
         f"{gps_and_time_count}"
     )
+
+    if photos_mode != 0:
+
+        print(
+            f"Observations with photo  : "
+            f"{photo_count}"
+        )
 
     return points
 
@@ -963,38 +1134,86 @@ def generate_kml(
 
         for point in points:
 
+            # ------------------------------------------------
+            # This name respects --name-mode
+            # ------------------------------------------------
+
             species = escape_xml(
                 point["species"]
+            )
+
+            # ------------------------------------------------
+            # Description ALWAYS shows both names
+            # ------------------------------------------------
+
+            common_name = escape_xml(
+                point["common_name"]
+            )
+
+            scientific_name = escape_xml(
+                point["scientific_name"]
             )
 
             observation_url = escape_xml(
                 point["url"]
             )
 
-            description = (
-                "<![CDATA["
-                "<b>iNaturalist Observation</b>"
-                "<br/>"
-                f"<b>ID:</b> "
-                f"{point['id']}"
-                "<br/>"
-                f"<b>Name:</b> "
-                f"{species}"
-                "<br/>"
+            description_parts = [
+                "<![CDATA[",
+                "<b>iNaturalist Observation</b>",
+                "<br/>",
+                f"<b>ID:</b> {point['id']}",
+                "<br/>",
+                f"<b>俗名:</b> {common_name}",
+                "<br/>",
+                f"<b>学名:</b> <i>{scientific_name}</i>",
+                "<br/>",
                 f"<b>Time:</b> "
-                f"{escape_xml(point['time'])}"
-                "<br/>"
+                f"{escape_xml(point['time'])}",
+                "<br/>",
                 f"<b>Latitude:</b> "
-                f"{point['latitude']:.10f}"
-                "<br/>"
+                f"{point['latitude']:.10f}",
+                "<br/>",
                 f"<b>Longitude:</b> "
-                f"{point['longitude']:.10f}"
-                "<br/>"
+                f"{point['longitude']:.10f}",
+                "<br/>",
                 f'<b>iNaturalist:</b> '
                 f'<a href="{observation_url}">'
                 f"{observation_url}"
-                "</a>"
+                "</a>",
+            ]
+
+            # ------------------------------------------------
+            # Photo
+            # ------------------------------------------------
+
+            photo_path = point.get(
+                "photo_path"
+            )
+
+            if photo_path:
+
+                photo_path_xml = escape_xml(
+                    photo_path
+                )
+
+                description_parts.extend(
+                    [
+                        "<br/>",
+                        "<br/>",
+                        "<b>Photo:</b>",
+                        "<br/>",
+                        f'<img src="{photo_path_xml}" '
+                        'width="600"/>',
+                    ]
+                )
+
+            description_parts.append(
                 "]]>"
+            )
+
+            description = "".join(
+                description_parts
             )
 
             placemarks.append(
@@ -1052,7 +1271,7 @@ def generate_kml(
         placemark_section = ""
 
     # --------------------------------------------------------
-    # KML document
+    # KML
     # --------------------------------------------------------
 
     kml = f"""<?xml version="1.0" encoding="UTF-8"?>
@@ -1117,6 +1336,247 @@ def generate_kml(
 
 
 # ============================================================
+# Download photos
+# ============================================================
+
+def download_photos(
+    session: requests.Session,
+    points: List[
+        Dict[str, Any]
+    ],
+    photo_dir: Path,
+    delay: float,
+) -> int:
+
+    """
+    Download the first photo of every observation.
+
+    Photos are stored in:
+
+        photo_dir/
+
+    and later added to the KMZ.
+
+    Returns number of successfully
+    downloaded photos.
+    """
+
+    if not points:
+
+        return 0
+
+    print()
+    print("=" * 60)
+    print("Downloading observation photos")
+    print("=" * 60)
+
+    photo_dir.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    success_count = 0
+
+    photo_points = [
+        point
+        for point in points
+        if point.get("photo_url")
+    ]
+
+    if not photo_points:
+
+        print(
+            "No observation photos found."
+        )
+
+        return 0
+
+    total = len(
+        photo_points
+    )
+
+    for index, point in enumerate(
+        photo_points,
+        start=1,
+    ):
+
+        photo_url = point.get(
+            "photo_url"
+        )
+
+        observation_id = point.get(
+            "id"
+        )
+
+        if not photo_url:
+
+            continue
+
+        filename = (
+            f"{observation_id}.jpg"
+        )
+
+        output_path = (
+            photo_dir / filename
+        )
+
+        print(
+            f"[{index}/{total}] "
+            f"Observation {observation_id}"
+        )
+
+        print(
+            f"    URL: {photo_url}"
+        )
+
+        try:
+
+            response = request_with_retry(
+                session=session,
+                url=photo_url,
+            )
+
+            if response is None:
+
+                print(
+                    "    Download: FAILED"
+                )
+
+                continue
+
+            content_type = (
+                response.headers.get(
+                    "Content-Type",
+                    ""
+                ).lower()
+            )
+
+            content = response.content
+
+            if not content:
+
+                print(
+                    "    Download: EMPTY"
+                )
+
+                continue
+
+            output_path.write_bytes(
+                content
+            )
+
+            # ------------------------------------------------
+            # Relative path inside KMZ
+            # ------------------------------------------------
+
+            point["photo_path"] = (
+                f"photos/{filename}"
+            )
+
+            success_count += 1
+
+            print(
+                f"    Saved: "
+                f"{output_path.name}"
+            )
+
+            print(
+                f"    Size: "
+                f"{len(content) / 1024:.1f} KB"
+            )
+
+        except (
+            requests.RequestException,
+            OSError,
+        ) as e:
+
+            print(
+                f"    Download: FAILED "
+                f"({e})"
+            )
+
+        if delay > 0:
+
+            time.sleep(
+                delay
+            )
+
+    print()
+
+    print(
+        f"Photos downloaded: "
+        f"{success_count}/{total}"
+    )
+
+    return success_count
+
+
+# ============================================================
+# Create KMZ
+# ============================================================
+
+def create_kmz(
+    kml_content: str,
+    output_file: Path,
+    photo_dir: Optional[Path] = None,
+) -> None:
+
+    """
+    Create KMZ.
+
+    KMZ is simply a ZIP archive containing:
+
+        doc.kml
+
+        photos/
+            observation_id.jpg
+    """
+
+    with zipfile.ZipFile(
+        output_file,
+        mode="w",
+        compression=zipfile.ZIP_DEFLATED,
+    ) as kmz:
+
+        # ----------------------------------------------------
+        # KML
+        # ----------------------------------------------------
+
+        kmz.writestr(
+            "doc.kml",
+            kml_content.encode(
+                "utf-8"
+            ),
+        )
+
+        # ----------------------------------------------------
+        # Photos
+        # ----------------------------------------------------
+
+        if (
+            photo_dir
+            and
+            photo_dir.exists()
+        ):
+
+            for photo_file in sorted(
+                photo_dir.iterdir()
+            ):
+
+                if not photo_file.is_file():
+
+                    continue
+
+                kmz.write(
+                    photo_file,
+                    arcname=(
+                        "photos/"
+                        + photo_file.name
+                    ),
+                )
+
+
+# ============================================================
 # Main
 # ============================================================
 
@@ -1132,8 +1592,20 @@ def main():
         args.username.strip()
     )
 
+    if not username:
+
+        print(
+            "Error: username cannot be empty."
+        )
+
+        sys.exit(1)
+
     # --------------------------------------------------------
     # Dates
+    #
+    # If only one date is supplied:
+    #
+    # start_date == end_date
     # --------------------------------------------------------
 
     try:
@@ -1142,9 +1614,15 @@ def main():
             args.start_date.strip()
         )
 
-        end_date = validate_date(
-            args.end_date.strip()
-        )
+        if args.end_date:
+
+            end_date = validate_date(
+                args.end_date.strip()
+            )
+
+        else:
+
+            end_date = start_date
 
         validate_date_range(
             start_date,
@@ -1172,7 +1650,7 @@ def main():
         locale = "zh-CN"
 
     # --------------------------------------------------------
-    # Output filename
+    # Output
     # --------------------------------------------------------
 
     if args.output:
@@ -1181,12 +1659,25 @@ def main():
             args.output
         )
 
+        # If user gives .kml,
+        # automatically change to .kmz.
+        if (
+            output_file.suffix.lower()
+            == ".kml"
+        ):
+
+            output_file = (
+                output_file.with_suffix(
+                    ".kmz"
+                )
+            )
+
     else:
 
         output_file = Path(
             f"{username}_"
             f"{start_date}_"
-            f"{end_date}.kml"
+            f"{end_date}.kmz"
         )
 
     # --------------------------------------------------------
@@ -1198,6 +1689,15 @@ def main():
     session.headers.update(
         HEADERS
     )
+
+    # --------------------------------------------------------
+    # Temporary photo directory
+    #
+    # Deleted automatically when
+    # the program exits.
+    # --------------------------------------------------------
+
+    temp_directory = None
 
     try:
 
@@ -1224,12 +1724,13 @@ def main():
             sys.exit(0)
 
         # ====================================================
-        # 2. Extract GPS + time
+        # 2. Extract GPS + time + names + photo URL
         # ====================================================
 
         points = collect_track_points(
             observations=observations,
             name_mode=args.name_mode,
+            photos_mode=args.photos,
         )
 
         if not points:
@@ -1244,7 +1745,33 @@ def main():
             sys.exit(0)
 
         # ====================================================
-        # 3. Generate KML
+        # 3. Download photos if enabled
+        # ====================================================
+
+        photo_dir = None
+
+        if args.photos != 0:
+
+            temp_directory = tempfile.TemporaryDirectory(
+                prefix="iNatObsTracker_"
+            )
+
+            photo_dir = (
+                Path(
+                    temp_directory.name
+                )
+                / "photos"
+            )
+
+            download_photos(
+                session=session,
+                points=points,
+                photo_dir=photo_dir,
+                delay=args.delay,
+            )
+
+        # ====================================================
+        # 4. Generate KML
         # ====================================================
 
         print()
@@ -1265,21 +1792,33 @@ def main():
         )
 
         # ====================================================
-        # 4. Save KML
-        # ====================================================
-
-        output_file.write_text(
-            kml,
-            encoding="utf-8",
-        )
-
-        # ====================================================
-        # 5. Result
+        # 5. Create KMZ
         # ====================================================
 
         print()
         print("=" * 60)
-        print("KML generated successfully")
+        print("Creating KMZ")
+        print("=" * 60)
+
+        # Create parent directory if necessary
+        output_file.parent.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+
+        create_kmz(
+            kml_content=kml,
+            output_file=output_file,
+            photo_dir=photo_dir,
+        )
+
+        # ====================================================
+        # 6. Result
+        # ====================================================
+
+        print()
+        print("=" * 60)
+        print("KMZ generated successfully")
         print("=" * 60)
 
         print(
@@ -1301,11 +1840,28 @@ def main():
             0: "Common + Scientific",
             1: "Common name",
             2: "Scientific name",
-        }[args.name_mode]
+        }[
+            args.name_mode
+        ]
 
         print(
             f"Names  : "
             f"{name_mode_text}"
+        )
+
+        photo_mode_text = {
+            0: "Disabled",
+            1: "large.jpg",
+            2: "medium.jpg",
+            3: "small.jpg",
+            4: "original.jpg",
+        }[
+            args.photos
+        ]
+
+        print(
+            f"Photos : "
+            f"{photo_mode_text}"
         )
 
         # ----------------------------------------------------
@@ -1329,6 +1885,23 @@ def main():
                 f"{points[-1]['time']}"
             )
 
+        # ----------------------------------------------------
+        # File size
+        # ----------------------------------------------------
+
+        if output_file.exists():
+
+            size_mb = (
+                output_file.stat().st_size
+                / 1024
+                / 1024
+            )
+
+            print(
+                f"Size   : "
+                f"{size_mb:.2f} MB"
+            )
+
     except KeyboardInterrupt:
 
         print()
@@ -1350,6 +1923,10 @@ def main():
     finally:
 
         session.close()
+
+        if temp_directory:
+
+            temp_directory.cleanup()
 
 
 # ============================================================

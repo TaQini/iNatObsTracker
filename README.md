@@ -30,6 +30,18 @@ iNatObsTracker retrieves observations for a specified iNaturalist user and date 
 
 - Uses the official iNaturalist API
 
+### 📷 Embedded Observation Photos (new!)
+
+iNatObsTracker can download the first photo of each iNaturalist observation and embed it directly into the generated KMZ file. The photos can then be viewed directly in Google Earth and other applications that support KMZ.
+
+Use the `--photos` option to select the photo size:
+
+- `--photos 1`: large.jpg (default)
+- `--photos 2`: medium.jpg
+- `--photos 3`: small.jpg
+- `--photos 4`: original.jpg
+- `--photos 0`: disable photo downloading
+
 ## Requirements
 
 - Python 3.8+
