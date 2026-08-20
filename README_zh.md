@@ -44,6 +44,12 @@ iNatObsTracker 可以根据指定的 iNaturalist 用户名和日期范围获取�
 - `--photos 4`：original.jpg
 - `--photos 0`：不下载照片
 
+## 示例
+
+以下为 iNatObsTracker 生成的 iNaturalist 观察轨迹，通过奥维地图打开后的效果：
+
+![iNatObsTracker example](eaxmple.jpg)
+
 ## 环境要求
 
 - Python 3.8+
