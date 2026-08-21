@@ -46,9 +46,11 @@ iNatObsTracker 可以根据指定的 iNaturalist 用户名和日期范围获取�
 
 ## 示例
 
-以下为 iNatObsTracker 生成的 iNaturalist 观察轨迹，通过奥维地图打开后的效果：
+以下为 iNatObsTracker 生成的 iNaturalist 观察轨迹，通过谷歌地球/奥维地图打开后的效果：
 
-![iNatObsTracker example](./example.jpg)
+![iNatObsTracker google earth](google_earth.png)
+
+![iNatObsTracker ovital](ovital_map.jpg)
 
 ## 环境要求
 
