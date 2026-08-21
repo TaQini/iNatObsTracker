@@ -30,17 +30,35 @@ iNatObsTracker retrieves observations for a specified iNaturalist user and date 
 
 - Uses the official iNaturalist API
 
-### 📷 Embedded Observation Photos (new!)
+- Taxon-based subfolder grouping under Observations
 
-iNatObsTracker can download the first photo of each iNaturalist observation and embed it directly into the generated KMZ file. The photos can then be viewed directly in Google Earth and other applications that support KMZ.
+- Color-coded placemark icons by taxonomic group
 
-Use the `--photos` option to select the photo size:
+- Geoprivacy status display in placemark descriptions
+
+- KMZ output with embedded or online-referenced photos
+
+### 📷 Observation Photos
+
+iNatObsTracker embeds or references observation photos in the generated KMZ. Photos are viewable directly in Google Earth and other KMZ-compatible applications.
+
+**Display behavior:** Only the first photo is shown by default. Click **"查看更多"** to inline-expand the remaining photos inside the placemark balloon (no external redirect).
+
+**Photo size** (`--photos`, default: `1`):
 
 - `--photos 1`: large.jpg (default)
 - `--photos 2`: medium.jpg
 - `--photos 3`: small.jpg
 - `--photos 4`: original.jpg
-- `--photos 0`: disable photo downloading
+- `--photos 0`: disable photos
+
+**Photo source mode** (`--mode`, default: `online`):
+
+| Mode | Download | First photo | Remaining photos |
+|------|----------|-------------|------------------|
+| `online` | none | online URL | online URL |
+| `offline` | all | local | local |
+| `mixed` | first only | local | online URL |
 
 ## Example
 
@@ -96,7 +114,7 @@ The output will be:
 
 ```text
 
-taqini_2026-08-20_2026-08-25.kml
+taqini_2026-08-20_2026-08-25.kmz
 
 ```
 
@@ -180,7 +198,7 @@ The localized common name is obtained from the iNaturalist API's `preferred_comm
 
 ## Output
 
-The generated KML contains a chronological `gx:Track`.
+The generated KMZ contains a chronological `gx:Track`.
 
 Each track point contains:
 
@@ -204,7 +222,7 @@ GPS:
 
 ```
 
-The KML also contains individual observation placemarks. Each placemark includes:
+The KMZ also contains individual observation placemarks, organized into **subfolders by taxonomic group** (`iconic_taxon_name`, e.g. Insecta, Aves, Plantae). Each placemark includes:
 
 - Species name
 
@@ -216,7 +234,23 @@ The KML also contains individual observation placemarks. Each placemark includes
 
 - Longitude
 
+- Geoprivacy status (if the observation has one)
+
 - Link to the original iNaturalist observation
+
+- Embedded photos (first photo shown, rest expandable via "查看更多")
+
+Placemark icons are **color-coded by taxon group**:
+
+| Color | Taxonomic groups |
+|-------|-----------------|
+| Blue | Amphibians, Birds, Ray-finned fishes, Mammals, Reptiles, Other animals |
+| Red | Mollusks, Arachnids, Insects |
+| Green | Plants |
+| Pink | Fungi |
+| Brown | Chromista |
+| Purple | Protozoans |
+| Black | Unknown |
 
 ## Supported Applications
 
@@ -282,9 +316,37 @@ Default:
 
 ```
 
+### `--photos`
+
+Photo size. Default: `1` (large).
+
+```text
+
+0 = disabled
+
+1 = large.jpg
+
+2 = medium.jpg
+
+3 = small.jpg
+
+4 = original.jpg
+
+```
+
+### `--mode`
+
+Photo source mode. Default: `online`.
+
+| Mode | Behavior |
+|------|----------|
+| `online` | All photos use iNaturalist online URLs, no download |
+| `offline` | Download all photos into KMZ, all use local paths |
+| `mixed` | Download only the first photo, remaining use online URLs |
+
 ### `-o`, `--output`
 
-Specify the output KML filename.
+Specify the output KMZ filename.
 
 Example:
 
@@ -298,7 +360,7 @@ python iNatObsTracker.py \
 
     2026-08-25 \
 
-    -o birding_track.kml
+    -o birding_track.kmz
 
 ```
 

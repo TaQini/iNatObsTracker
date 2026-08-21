@@ -32,17 +32,35 @@ iNatObsTracker 可以根据指定的 iNaturalist 用户名和日期范围获取�
 
 - 不抓取 iNaturalist 观察详情网页，因此不会依赖网页 HTML 结构
 
-### 📷 观察照片嵌入 (新功能！)
+- 按分类群（iconic_taxon_name）自动建立子文件夹分组
 
-支持将每条 iNaturalist 观察的第一张照片下载并嵌入到 KMZ 文件中，照片可直接在 Google Earth、奥维地图等支持 KMZ 的软件中查看。
+- 标记点图标按分类群颜色区分
 
-可通过 `--photos` 参数选择照片尺寸：
+- 描述中显示 geoprivacy 坐标隐私状态
+
+- 输出 KMZ 文件，支持嵌入或在线引用照片
+
+### 📷 观察照片嵌入
+
+支持将 iNaturalist 观察照片嵌入或引用到 KMZ 文件中，可直接在 Google Earth、奥维地图等支持 KMZ 的软件中查看。
+
+**显示方式：** 默认只显示第一张照片，点击 **"查看更多"** 可在标记点气泡内内联展开剩余照片，无需跳转到外部网页。
+
+**照片尺寸**（`--photos`，默认 `1`）：
 
 - `--photos 1`：large.jpg（默认）
 - `--photos 2`：medium.jpg
 - `--photos 3`：small.jpg
 - `--photos 4`：original.jpg
-- `--photos 0`：不下载照片
+- `--photos 0`：不使用照片
+
+**照片来源模式**（`--mode`，默认 `online`）：
+
+| 模式 | 下载 | 首张照片 | 剩余照片 |
+|------|------|----------|----------|
+| `online` | 不下载 | 在线 URL | 在线 URL |
+| `offline` | 全部下载 | 本地 | 本地 |
+| `mixed` | 仅首张 | 本地 | 在线 URL |
 
 ## 示例
 
@@ -106,7 +124,7 @@ python iNatObsTracker.py taqini 2026-08-20 2026-08-25
 
 ```text
 
-taqini_2026-08-20_2026-08-25.kml
+taqini_2026-08-20_2026-08-25.kmz
 
 ```
 
@@ -290,7 +308,7 @@ time_observed_at
 
 ## KML 输出
 
-生成的 KML 包含一个按时间排序的：
+生成的 KMZ 包含一个按时间排序的：
 
 ```text
 
@@ -306,7 +324,7 @@ gx:Track
 
 - 经度
 
-同时，默认还会为每条 observation 创建一个独立的 KML `Placemark`。
+同时，默认还会为每条 observation 创建独立的 KML `Placemark`，并按分类群（`iconic_taxon_name`，如 Insecta、Aves、Plantae）**自动建立子文件夹分组**。
 
 每个标记点包含：
 
@@ -320,7 +338,23 @@ gx:Track
 
 - 经度
 
+- 坐标隐私状态（geoprivacy，如有）
+
 - 对应的 iNaturalist observation 链接
+
+- 嵌入照片（默认显示首张，点击"查看更多"展开剩余）
+
+标记点图标**按分类群颜色区分**：
+
+| 颜色 | 分类群 |
+|------|--------|
+| 蓝 | 两栖类、鸟类、辐鳍鱼、哺乳类、爬行类、其他动物 |
+| 红 | 软体动物、蛛形纲、昆虫 |
+| 绿 | 植物 |
+| 粉 | 真菌 |
+| 棕 | 色藻界（Chromista） |
+| 紫 | 原生动物 |
+| 黑 | 未知 |
 
 ## 支持的软件
 
@@ -388,9 +422,37 @@ zh-CN
 
 ```
 
+### `--photos`
+
+照片尺寸。默认：`1`（large）。
+
+```text
+
+0 = 禁用
+
+1 = large.jpg
+
+2 = medium.jpg
+
+3 = small.jpg
+
+4 = original.jpg
+
+```
+
+### `--mode`
+
+照片来源模式。默认：`online`。
+
+| 模式 | 行为 |
+|------|------|
+| `online` | 全部使用 iNaturalist 在线 URL，不下载 |
+| `offline` | 下载所有照片到 KMZ，全部使用本地路径 |
+| `mixed` | 仅下载首张照片，剩余使用在线 URL |
+
 ### `-o` / `--output`
 
-指定输出 KML 文件名。
+指定输出 KMZ 文件名。
 
 例如：
 
@@ -404,7 +466,7 @@ python iNatObsTracker.py \
 
     2026-08-25 \
 
-    -o birding_track.kml
+    -o birding_track.kmz
 
 ```
 
@@ -534,7 +596,7 @@ python iNatObsTracker.py \
 
     2026-08-25 \
 
-    -o my_birding_track.kml
+    -o my_birding_track.kmz
 
 ```
 
