@@ -1,60 +1,173 @@
 # iNatObsTracker
 
-从 [iNaturalist](https://www.inaturalist.org/) 观察记录生成 KML 轨迹。
+从 [iNaturalist](https://www.inaturalist.org/) 观察记录生成 KML/KMZ 轨迹。
 
-iNatObsTracker 可以根据指定的 iNaturalist 用户名和日期范围获取观察记录，提取同时包含 GPS 坐标和观察时间的记录，并按照观察时间排序生成 KML 轨迹文件，可用于 Google Earth、QGIS 等软件。
+iNatObsTracker 支持灵活的查询过滤器（用户名、地理圆形、矩形区域、月份、分类群、研究级别）和日期范围，获取观察记录后提取同时包含 GPS 坐标和观察时间的记录，按时间排序生成 KML/KMZ 轨迹文件，可用于 Google Earth、QGIS、奥维地图等软件。
 
 > 📖 **English documentation:** [README.md](README.md)
 
 ## 功能
 
-- 根据 iNaturalist 用户名查询观察记录
+### 查询过滤器
 
-- 支持指定开始日期和结束日期
+- **按用户**（`--user` / `-u`）：按 iNaturalist 用户名过滤
+- **按地理圆形**（`--range` / `-r`）：按中心点 + 半径（km）过滤
+- **按矩形区域**（`--bbox` / `-b`）：按西南角 + 东北角坐标过滤
+- **按地点 ID**（`--place` / `-p`）：按 iNaturalist 地点 ID 过滤（如 `6907`）
+- **按月份**（`--month` / `-m`）：按月份过滤，如 `7,8` 表示 7、8 月
+- **按分类**（`--taxon` / `-t`）：智能识别——传数字（如 `343621`）当具体物种 `taxon_id`，传名称（如 `Insecta,Aves`）当 `iconic_taxa` 大类过滤
+- **按分类单元 ID**（`--taxon-id`）：按特定分类单元 ID 过滤（如物种/属 ID）
+- **按研究级别**（`--quality` / `-q`）：按 `research`（研究级）或 `needs_id` 过滤
+- **简易查询**（`--url`）：直接粘贴 iNaturalist 观察列表 URL，自动提取所有参数
+- `--user`、`--range`、`--bbox`、`--place` 至少提供一个；所有过滤器可任意组合
+
+### 观察数据
 
 - 直接通过 iNaturalist API 获取 GPS 坐标
-
 - 获取观察时间
-
-- 按观察时间生成 KML 轨迹
-
-- 为每条观察记录生成独立的 KML 标记点
-
+- 按时间生成 KML 轨迹（`gx:Track`）
+- 为每条观察生成独立标记点
 - 支持俗名、学名或两者同时显示
-
-- 支持通过 `locale` 指定俗名语言
-
-- 默认使用简体中文俗名
-
+- 支持通过 `locale` 指定俗名语言（默认简体中文）
 - 不需要本地物种数据库
-
 - 使用 iNaturalist 官方 API
 
-- 不抓取 iNaturalist 观察详情网页，因此不会依赖网页 HTML 结构
+### 标记点组织与图标
 
-- 按分类群（iconic_taxon_name）自动建立子文件夹分组
+- **分类群子文件夹**：标记点在 `Observations` 下按 `iconic_taxon_name`（Insecta、Aves、Plantae 等）自动分组
+- **按分类群颜色区分图标**（7 种颜色）
+- **研究级圆形图标**：`quality_grade=research` 的观察使用圆形图标，其余使用空白旗帜图标
+- **坐标遮盖标记**：`geoprivacy=obscured` 时，标记点名称前加 `*`
 
-- 标记点图标按分类群颜色区分
+### 标记点描述
 
-- 描述中显示 geoprivacy 坐标隐私状态
+每个标记点气泡包含：
+
+- **标题**：俗名（可点击跳转 iNaturalist 物种页）+ 学名 + 研究级别徽章（同一行）
+  - 研究级：浅绿背景白字"研究级"
+  - 待鉴定：浅黄背景灰字"待鉴定"
+  - 随意：灰背景灰字"随意"
+- 观察日期（格式 `YYYY-MM-DD HH:MM:SS`）
+- 位置描述（`place_guess` 字段，如 "中国北京市海淀区"）
+- 位置坐标（纬度, 经度）+ 坐标隐私状态（如有）
+- **观察 ID**（可点击跳转到 iNaturalist 原页面）
+- **观察者用户名**（可点击跳转到其 iNaturalist 主页）
+- **分类学层级树**：从界到种的完整分类链，iNat 风格嵌套缩进显示，每个分类单元可点击跳转；当前物种高亮
+- **照片尺寸切换按钮**（4 个：small / medium / large / original）
+- **嵌入照片**，点击"查看更多"内联展开（不跳转外部网页）
+- **照片版权/署名信息**（去重后小字灰色显示）
+
+### 照片嵌入
+
+- 默认照片尺寸：`large`（`--photos 1`，默认开启）
+- 三种照片来源模式（`--mode`）：`online`、`offline`、`mixed`
+- 默认只显示第一张，点击"查看更多"内联展开剩余照片
+- **照片尺寸切换按钮**：照片上方有 4 个按钮（`small`、`medium`、`large`、`original`），点击可即时切换所有照片尺寸
+- 每条观察都显示版权信息（单张或多张照片均显示）
+
+### 输出
 
 - 输出 KMZ 文件，支持嵌入或在线引用照片
+- 轨迹（`iNaturalist Track`）默认隐藏，可在图层面板中勾选显示
+- 输出文件名根据过滤器和日期范围自动生成
 
-### 📷 观察照片嵌入
+## 快速开始
 
-支持将 iNaturalist 观察照片嵌入或引用到 KMZ 文件中，可直接在 Google Earth、奥维地图等支持 KMZ 的软件中查看。
+```bash
+pip install requests
+```
 
-**显示方式：** 默认只显示第一张照片，点击 **"查看更多"** 可在标记点气泡内内联展开剩余照片，无需跳转到外部网页。
+### 按用户查询
 
-**照片尺寸**（`--photos`，默认 `1`）：
+```bash
+python iNatObsTracker.py 2026-08-20 2026-08-25 --user taqini
+```
 
-- `--photos 1`：large.jpg（默认）
-- `--photos 2`：medium.jpg
-- `--photos 3`：small.jpg
-- `--photos 4`：original.jpg
-- `--photos 0`：不使用照片
+### 按地理圆形查询
 
-**照片来源模式**（`--mode`，默认 `online`）：
+```bash
+python iNatObsTracker.py 2026-08-20 -r 34.5978 113.8550 5.0
+```
+
+### 按矩形区域查询
+
+```bash
+python iNatObsTracker.py 2026-08-20 -b 34.4557 112.9042 34.5123 112.9668
+```
+
+### 按地点 ID 查询
+
+```bash
+python iNatObsTracker.py 2026-08-20 -p 6907
+```
+
+### 按具体物种查询（`-t` 传数字）
+
+```bash
+python iNatObsTracker.py 1999-08-20 2026-08-20 -t 343621 -u taqini
+```
+
+`-t` 智能识别：传数字当具体物种 `taxon_id`，传名称（如 `Insecta,Aves`）当 `iconic_taxa` 大类。
+
+### 直接粘贴 iNaturalist URL（自动提取所有参数）
+
+```bash
+python iNatObsTracker.py --url "https://www.inaturalist.org/observations?d1=2024-08-07&place_id=6907&user_id=renko30830&iconic_taxa=Aves"
+```
+
+### 组合查询
+
+```bash
+python iNatObsTracker.py 2020-01-01 2026-12-31 -r 34.5 113.8 50 -m 7,8 -t Insecta,Aves -q research
+```
+
+## 查询过滤器
+
+### 必填（至少一个）
+
+| 选项 | 参数 | 说明 |
+|------|------|------|
+| `-u`, `--user` | `USERNAME` | iNaturalist 用户名 |
+| `-r`, `--range` | `LAT LNG RADIUS` | 地理圆形，半径单位 km |
+| `-b`, `--bbox` | `SWLAT SWLNG NELAT NELNG` | 矩形区域，西南角 + 东北角 |
+| `-p`, `--place` | `PLACE_ID` | iNaturalist 地点 ID（如 `6907`） |
+
+### 可选（可与任意必填过滤器组合）
+
+| 选项 | 参数 | 说明 |
+|------|------|------|
+| `-m`, `--month` | `MONTHS` | 逗号分隔的月份（1–12），如 `7,8` |
+| `-t`, `--taxon` | `TAXA` | 分类过滤：数字（如 `343621`）→ 具体物种 taxon_id；名称（如 `Insecta,Aves`）→ iconic_taxa 大类 |
+| `--taxon-id` | `TAXON_ID` | 特定分类单元 ID（物种/属等），如 `1455918` |
+| `-q`, `--quality` | `research` / `needs_id` | 研究级别过滤 |
+| `--url` | `URL` | 粘贴 iNaturalist 观察列表 URL，自动提取所有参数 |
+
+**`--taxon` 用法：** 传数字（如 `343621`）当具体物种 `taxon_id`；传名称当 `iconic_taxa` 大类，可选值：`Aves`、`Insecta`、`Plantae`、`Fungi`、`Mammalia`、`Reptilia`、`Amphibia`、`Arachnida`、`Mollusca`、`Actinopterygii`、`Protozoa`、`Chromista`
+
+## 日期范围
+
+位置参数。`--url` 提供 `d1`/`d2` 时可省略：
+
+```bash
+python iNatObsTracker.py START_DATE [END_DATE]
+```
+
+- 单日期：`2026-08-20`（结束日期默认为同一天）
+- 范围：`2026-08-13 2026-08-20`
+
+## 照片选项
+
+### `--photos`（默认：`1`）
+
+| 值 | 尺寸 |
+|---:|------|
+| `0` | 禁用 |
+| `1` | large.jpg（默认） |
+| `2` | medium.jpg |
+| `3` | small.jpg |
+| `4` | original.jpg |
+
+### `--mode`（默认：`online`）
 
 | 模式 | 下载 | 首张照片 | 剩余照片 |
 |------|------|----------|----------|
@@ -62,289 +175,21 @@ iNatObsTracker 可以根据指定的 iNaturalist 用户名和日期范围获取�
 | `offline` | 全部下载 | 本地 | 本地 |
 | `mixed` | 仅首张 | 本地 | 在线 URL |
 
-## 示例
+## 名称显示方式（`--name-mode`，默认：`1`）
 
-以下为 iNatObsTracker 生成的 iNaturalist 观察轨迹，通过谷歌地球/奥维地图打开后的效果：
-
-![iNatObsTracker google earth](google_earth.png)
-
-![iNatObsTracker ovital](ovital_map.jpg)
-
-## 环境要求
-
-- Python 3.8+
-
-- `requests`
-
-安装依赖：
-
-```bash
-
-pip install requests
-
-```
-
-## 安装
-
-```bash
-
-git clone https://github.com/YOUR_USERNAME/iNatObsTracker.git
-
-cd iNatObsTracker
-
-pip install -r requirements.txt
-
-```
-
-也可以直接安装：
-
-```bash
-
-pip install requests
-
-```
-
-## 基本用法
-
-```bash
-
-python iNatObsTracker.py 用户名 开始日期 结束日期
-
-```
-
-例如：
-
-```bash
-
-python iNatObsTracker.py taqini 2026-08-20 2026-08-25
-
-```
-
-默认生成：
-
-```text
-
-taqini_2026-08-20_2026-08-25.kmz
-
-```
-
-## 名称显示方式
-
-使用 `--name-mode` 控制 KML 和终端中显示的物种名称。
-
-### 1：俗名
-
-```bash
-
-python iNatObsTracker.py taqini 2026-08-20 2026-08-25 --name-mode 1
-
-```
-
-例如：
-
-```text
-
-树麻雀
-
-```
-
-### 2：学名
-
-```bash
-
-python iNatObsTracker.py taqini 2026-08-20 2026-08-25 --name-mode 2
-
-```
-
-例如：
-
-```text
-
-Passer montanus
-
-```
-
-### 0：俗名 + 学名
-
-```bash
-
-python iNatObsTracker.py taqini 2026-08-20 2026-08-25 --name-mode 0
-
-```
-
-例如：
-
-```text
-
-树麻雀 | Passer montanus
-
-```
-
-参数对应关系：
-
-| 参数值 | 显示内容 |
-
-|------:|----------|
-
+| 值 | 显示内容 |
+|---:|----------|
 | `0` | 俗名 + 学名 |
-
 | `1` | 俗名 |
-
 | `2` | 学名 |
 
-默认：
+## 语言设置（`--locale`，默认：`zh-CN`）
 
-```text
+控制 iNaturalist API 返回的本地化俗名。示例：`zh-CN`、`en-US`、`zh-TW`。
 
---name-mode 1
+## 分类群颜色对照表
 
-```
-
-## 语言设置
-
-使用 `--locale` 控制 iNaturalist API 返回的本地化俗名。
-
-默认：
-
-```text
-
-zh-CN
-
-```
-
-### 简体中文
-
-```bash
-
-python iNatObsTracker.py taqini 2026-08-20 2026-08-25 --locale zh-CN
-
-```
-
-### 英文
-
-```bash
-
-python iNatObsTracker.py taqini 2026-08-20 2026-08-25 --locale en-US
-
-```
-
-### 繁体中文
-
-```bash
-
-python iNatObsTracker.py taqini 2026-08-20 2026-08-25 --locale zh-TW
-
-```
-
-程序使用 iNaturalist API 返回的：
-
-```text
-
-taxon.preferred_common_name
-
-```
-
-作为俗名，因此不需要额外维护物种名称数据库。
-
-## GPS 坐标
-
-程序直接读取 iNaturalist observation 中的 `location` 字段。
-
-例如：
-
-```json
-
-{
-
-    "location": "34.5295916667,113.0052833333"
-
-}
-
-```
-
-对应：
-
-```text
-
-Latitude:  34.5295916667
-
-Longitude: 113.0052833333
-
-```
-
-只有同时存在：
-
-```text
-
-GPS 坐标
-
-+
-
-观察时间
-
-```
-
-的 observation 才会被加入轨迹。
-
-## 观察时间
-
-程序优先读取：
-
-```text
-
-time_observed_at
-
-```
-
-例如：
-
-```text
-
-2026-08-20T08:31:25+08:00
-
-```
-
-然后按照观察时间从早到晚排序。
-
-## KML 输出
-
-生成的 KMZ 包含一个按时间排序的：
-
-```text
-
-gx:Track
-
-```
-
-每个轨迹点包含：
-
-- 观察时间
-
-- 纬度
-
-- 经度
-
-同时，默认还会为每条 observation 创建独立的 KML `Placemark`，并按分类群（`iconic_taxon_name`，如 Insecta、Aves、Plantae）**自动建立子文件夹分组**。
-
-每个标记点包含：
-
-- 物种名称
-
-- observation ID
-
-- 观察时间
-
-- 纬度
-
-- 经度
-
-- 坐标隐私状态（geoprivacy，如有）
-
-- 对应的 iNaturalist observation 链接
-
-- 嵌入照片（默认显示首张，点击"查看更多"展开剩余）
-
-标记点图标**按分类群颜色区分**：
+标记点图标按 `iconic_taxon_name` 颜色区分：
 
 | 颜色 | 分类群 |
 |------|--------|
@@ -356,431 +201,53 @@ gx:Track
 | 紫 | 原生动物 |
 | 黑 | 未知 |
 
+研究级观察使用**圆形**图标（`wht-circle.png`），其余使用**空白旗帜**图标（`wht-blank.png`）。两种形状均应用对应颜色。
+
+## 其他选项
+
+| 选项 | 说明 | 默认值 |
+|------|------|--------|
+| `-o`, `--output` | 输出 KMZ 文件名 | 自动生成 |
+| `--no-placemarks` | 只生成轨迹，不生成标记点 | 关闭 |
+| `--delay` | API 请求间隔（秒） | `0.15` |
+
 ## 支持的软件
 
-生成的 KML 可以使用以下软件打开：
-
-- Google Earth Pro
-
-- Google Earth
-
+- Google Earth Pro / Google Earth
 - QGIS
-
 - ArcGIS
-
-- 其他支持 KML 的 GIS 软件
-
-## 命令行参数
-
-完整格式：
-
-```text
-
-python iNatObsTracker.py USERNAME START_DATE END_DATE [OPTIONS]
-
-```
-
-### `--locale`
-
-设置 iNaturalist API 使用的语言区域。
-
-默认：
-
-```text
-
-zh-CN
-
-```
-
-例如：
-
-```bash
-
---locale en-US
-
-```
-
-### `--name-mode`
-
-设置名称显示方式：
-
-```text
-
-0 = 俗名 + 学名
-
-1 = 俗名
-
-2 = 学名
-
-```
-
-默认：
-
-```text
-
-1
-
-```
-
-### `--photos`
-
-照片尺寸。默认：`1`（large）。
-
-```text
-
-0 = 禁用
-
-1 = large.jpg
-
-2 = medium.jpg
-
-3 = small.jpg
-
-4 = original.jpg
-
-```
-
-### `--mode`
-
-照片来源模式。默认：`online`。
-
-| 模式 | 行为 |
-|------|------|
-| `online` | 全部使用 iNaturalist 在线 URL，不下载 |
-| `offline` | 下载所有照片到 KMZ，全部使用本地路径 |
-| `mixed` | 仅下载首张照片，剩余使用在线 URL |
-
-### `-o` / `--output`
-
-指定输出 KMZ 文件名。
-
-例如：
-
-```bash
-
-python iNatObsTracker.py \
-
-    taqini \
-
-    2026-08-20 \
-
-    2026-08-25 \
-
-    -o birding_track.kmz
-
-```
-
-### `--no-placemarks`
-
-只生成轨迹，不生成每条 observation 的独立标记点。
-
-```bash
-
-python iNatObsTracker.py \
-
-    taqini \
-
-    2026-08-20 \
-
-    2026-08-25 \
-
-    --no-placemarks
-
-```
-
-### `--delay`
-
-设置 API 请求之间的等待时间。
-
-默认：
-
-```text
-
-0.15 秒
-
-```
-
-例如：
-
-```bash
-
-python iNatObsTracker.py \
-
-    taqini \
-
-    2026-08-20 \
-
-    2026-08-25 \
-
-    --delay 0.5
-
-```
-
-## 常用示例
-
-### 简体中文俗名
-
-```bash
-
-python iNatObsTracker.py \
-
-    taqini \
-
-    2026-08-20 \
-
-    2026-08-25
-
-```
-
-### 简体中文俗名 + 学名
-
-```bash
-
-python iNatObsTracker.py \
-
-    taqini \
-
-    2026-08-20 \
-
-    2026-08-25 \
-
-    --locale zh-CN \
-
-    --name-mode 0
-
-```
-
-### 英文俗名
-
-```bash
-
-python iNatObsTracker.py \
-
-    taqini \
-
-    2026-08-20 \
-
-    2026-08-25 \
-
-    --locale en-US \
-
-    --name-mode 1
-
-```
-
-### 只显示学名
-
-```bash
-
-python iNatObsTracker.py \
-
-    taqini \
-
-    2026-08-20 \
-
-    2026-08-25 \
-
-    --name-mode 2
-
-```
-
-### 指定输出文件
-
-```bash
-
-python iNatObsTracker.py \
-
-    taqini \
-
-    2026-08-20 \
-
-    2026-08-25 \
-
-    -o my_birding_track.kmz
-
-```
-
-## 工作流程
-
-```text
-
-iNaturalist Observations
-
-          |
-
-          v
-
-    iNatObsTracker
-
-          |
-
-          v
-
- GPS + Observation Time
-
-          |
-
-          v
-
-       KML Track
-
-          |
-
-          v
-
- Google Earth / QGIS / Ovital Map
-
-```
+- 奥维地图（Ovital Map）
+- 其他支持 KML/KMZ 的 GIS 软件
 
 ## 工作原理
 
-iNatObsTracker 使用 iNaturalist 官方 API 获取 observation 数据。
+iNatObsTracker 使用 iNaturalist 官方 API（`https://api.inaturalist.org/v1/observations`）。对于每条观察，程序读取：
 
-对于每条 observation，程序主要读取：
+- `location` — GPS 坐标
+- `time_observed_at` — 观察时间
+- `taxon.preferred_common_name` — 本地化俗名
+- `taxon.name` — 学名
+- `taxon.iconic_taxon_name` — 分类群（用于颜色和分组）
+- `taxon.min_species_taxon_id` — 物种 ID（用于俗名跳转链接）
+- `taxon.ancestor_ids` — 祖先分类单元 ID 列表（用于构建分类学层级树）
+- `geoprivacy` — 坐标隐私状态
+- `quality_grade` — 研究级别（research / needs_id / casual）
+- `place_guess` — 位置描述
+- `user.login` — 观察者用户名
+- `photos[].attribution` / `photos[].license_code` — 照片版权
 
-```text
+获取观察后，程序批量调用 taxa API（`https://api.inaturalist.org/v1/taxa?id=...`）获取所有祖先分类单元的名称、阶元和本地化俗名，用于构建分类学层级树。
 
-location
-
-time_observed_at
-
-taxon.preferred_common_name
-
-taxon.name
-
-```
-
-其中：
-
-- `location`：GPS 坐标
-
-- `time_observed_at`：观察时间
-
-- `taxon.preferred_common_name`：本地化俗名
-
-- `taxon.name`：学名
-
-例如：
-
-```json
-
-{
-
-    "location": "34.5295916667,113.0052833333",
-
-    "time_observed_at": "2026-08-20T08:31:25+08:00"
-
-}
-
-```
-
-程序只将同时具有 GPS 和观察时间的 observation 加入轨迹，然后按照观察时间排序，并写入 KML `gx:Track`。
-
-## 为什么需要 iNatObsTracker？
-
-iNaturalist 非常适合记录生物观察，但 observation 记录本身并不是连续 GPS 轨迹。
-
-iNatObsTracker 可以将一次野外调查或观鸟活动中的多个 observation 按照时间和空间位置连接起来，从而得到一个基于 observation 的时间序列轨迹。
-
-适用于：
-
-- 观鸟活动
-
-- 生物多样性调查
-
-- 野外科学调查
-
-- 自然观察
-
-- 野外路线回溯
-
-- observation 空间分布可视化
-
-- 将物种记录与地理轨迹结合
+只有同时具有 GPS 坐标和观察时间的观察才会被加入轨迹。观察按时间排序后写入 KML `gx:Track`。
 
 ## 注意事项
 
-iNatObsTracker 生成的是**基于 observation 的轨迹**，不是实际 GPS 行走轨迹。
-
-例如实际行走路线可能是：
-
-```text
-
-A ----------------------------- B
-
- \                             /
-
-  \                           /
-
-   \--------- C -------------/
-
-```
-
-而 observation 轨迹可能只有：
-
-```text
-
-A ----------------------------- B
-
-```
-
-因此，两条 observation 之间的连线只是空间上的连接，并不代表用户实际经过的路线。
-
-轨迹效果取决于：
-
-- observation 数量
-
-- observation 的空间分布
-
-- observation GPS 坐标精度
-
-- observation 时间精度
-
-如果需要完整的实际移动轨迹，应使用专门的 GPS 轨迹记录工具。
-
-## API
-
-本项目使用 iNaturalist 官方 API：
-
-```text
-
-https://api.inaturalist.org/v1/observations
-
-```
-
-程序不抓取单条 iNaturalist observation 网页，而是直接使用 API 获取数据。
-
-## 项目结构
-
-```text
-
-iNatObsTracker/
-
-├── iNatObsTracker.py
-
-├── README.md
-
-├── README_zh-CN.md
-
-├── requirements.txt
-
-├── LICENSE
-
-└── .gitignore
-
-```
+iNatObsTracker 生成的是**基于观察记录的轨迹**，不是实际 GPS 行走轨迹。两条观察之间的连线只是空间上的连接，不代表实际经过的路线。轨迹效果取决于观察数量、空间分布、GPS 坐标精度和时间精度。如需完整的实际移动轨迹，应使用专门的 GPS 轨迹记录工具。
 
 ## License
 
-MIT License
+MIT License. Copyright (c) 2026. 详见 [LICENSE](LICENSE)。
 
-Copyright (c) 2026
+## 免责声明
 
-详见 [LICENSE](LICENSE)。
-
-## Disclaimer
-
-本项目是独立开发的开源工具，与 iNaturalist 没有隶属、合作或官方授权关系。
-
-使用本项目时，请遵守 iNaturalist API 的相关使用规范和限制。
-
+本项目是独立开发的开源工具，与 iNaturalist 没有隶属、合作或官方授权关系。使用本项目时，请遵守 iNaturalist API 的相关使用规范和限制。

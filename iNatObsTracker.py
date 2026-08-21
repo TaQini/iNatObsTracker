@@ -5,8 +5,34 @@
 iNatObsTracker
 ==============
 
-根据 iNaturalist 用户名和观察日期范围，获取 observations，
-提取 GPS 坐标和观察时间，生成 KML/KMZ 轨迹。
+根据 iNaturalist 过滤器（用户名 / 地理圆形 / 矩形区域）和观察日期范围，
+获取 observations，提取 GPS 坐标和观察时间，生成 KML/KMZ 轨迹。
+
+查询过滤器（至少提供一个，可组合）：
+    -u / --user USERNAME              按 iNaturalist 用户名过滤
+    -r / --range LAT LNG RADIUS       按地理圆形区域过滤（半径单位 km）
+    -b / --bbox SWLAT SWLNG NELAT NELNG  按矩形区域过滤（西南角+东北角）
+    -p / --place PLACE_ID             按 iNaturalist 地点 ID 过滤
+
+附加过滤器（可选，可与上述组合）：
+    -m / --month MONTHS               按月份过滤，逗号分隔（1-12），如 7,8
+    -t / --taxon TAXA                 分类过滤：传数字（如 343621）当具体物种 taxon_id，
+                                       传名称（如 Insecta,Aves）当 iconic_taxa 大类过滤
+                                       可选大类：Aves, Insecta, Plantae, Fungi,
+                                       Mammalia, Reptilia, Amphibia, Arachnida,
+                                       Mollusca, Actinopterygii, Protozoa, Chromista
+    -q / --quality research|needs_id  按研究级别过滤
+    --taxon-id TAXON_ID               按特定分类单元 ID 过滤（如物种/属 ID）
+
+简易查询：
+    --url URL                          粘贴 iNaturalist 观察列表 URL，自动提取所有参数
+                                       （d1/d2, user_id, place_id, quality_grade,
+                                       iconic_taxa, taxon_id, lat/lng/radius,
+                                       swlat/swlng/nelat/nelng, month）
+                                       CLI 参数优先于 URL 提取的参数
+
+日期范围（位置参数，--url 提供 d1 时可省略）：
+    START_DATE [END_DATE]             如 2026-08-13 或 2026-08-13 2026-08-20
 
 照片功能：
     默认开启照片，尺寸为 large。
@@ -16,15 +42,35 @@ iNatObsTracker
         offline 下载所有图片到 KMZ，全部使用本地链接。
         mixed   仅下载第一张图片，剩余图片使用在线 URL。
     显示上始终只显示第一张，点击“查看更多”内联展开剩余照片。
+    每条观察描述包含观察者用户名和图片版权信息。
 
 Usage
 -----
 
-单日：
-    python iNatObsTracker.py USERNAME DATE
+按用户名查询：
+    python iNatObsTracker.py DATE --user USERNAME
+    python iNatObsTracker.py START_DATE END_DATE --user USERNAME
 
-日期范围：
-    python iNatObsTracker.py USERNAME START_DATE END_DATE
+按地理圆形查询：
+    python iNatObsTracker.py DATE --range 34.5978 113.8550 5.0
+
+按矩形区域查询：
+    python iNatObsTracker.py DATE --bbox 34.4557 112.9042 34.5123 112.9668
+
+组合查询（用户 + 范围）：
+    python iNatObsTracker.py START_DATE END_DATE -u taqini -r 34.5978 113.8550 5.0
+
+按月份查询（每年的7-8月）：
+    python iNatObsTracker.py 2020-01-01 2026-12-31 -r 34.5 113.8 50 -m 7,8
+
+按分类群过滤（只看昆虫和鸟类）：
+    python iNatObsTracker.py START_DATE END_DATE -r 34.5 113.8 50 -t Insecta,Aves
+
+只看研究级记录：
+    python iNatObsTracker.py START_DATE END_DATE -u taqini -q research
+
+直接粘贴 iNaturalist URL（自动提取所有参数）：
+    python iNatObsTracker.py --url "https://www.inaturalist.org/observations?d1=2024-08-07&place_id=6907&user_id=renko30830"
 
 照片：
     --photos 1              照片尺寸，默认 large（0=禁用）
@@ -41,6 +87,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse, parse_qs
 
 import requests
 
@@ -104,17 +151,122 @@ COLOR_KML = {
     "black": "ff000000",
 }
 
-PLACEMARK_ICON = (
+PLACEMARK_ICON_BLANK = (
     "http://maps.google.com/mapfiles/kml/paddle/wht-blank.png"
 )
+PLACEMARK_ICON_CIRCLE = (
+    "http://maps.google.com/mapfiles/kml/paddle/wht-circle.png"
+)
+
+# --taxon / --iconic-taxa 可选值
+VALID_ICONIC_TAXA = [
+    "Aves", "Insecta", "Plantae", "Fungi", "Mammalia",
+    "Reptilia", "Amphibia", "Arachnida", "Mollusca",
+    "Actinopterygii", "Protozoa", "Chromista",
+]
 
 
-def get_taxon_style_id(iconic_taxon_name: Optional[str]) -> str:
-    """根据 iconic_taxon_name 返回对应的 KML styleUrl。"""
+def extract_params_from_url(url: str) -> Dict[str, Any]:
+    """从 iNaturalist 观察列表 URL 中提取查询参数。
+
+    返回 dict，键为内部参数名（与 argparse 对应）。
+    """
+    parsed = urlparse(url)
+    qs = parse_qs(parsed.query)
+
+    def first(key: str) -> Optional[str]:
+        vals = qs.get(key)
+        if vals and vals[0]:
+            return vals[0].strip()
+        return None
+
+    result: Dict[str, Any] = {}
+
+    # 日期范围
+    d1 = first("d1")
+    if d1:
+        result["start_date"] = d1
+    d2 = first("d2")
+    if d2:
+        result["end_date"] = d2
+
+    # 用户
+    user_id = first("user_id")
+    if user_id:
+        result["user"] = user_id
+
+    # 地点 ID
+    place_id = first("place_id")
+    if place_id:
+        try:
+            result["place"] = int(place_id)
+        except ValueError:
+            pass
+
+    # 研究级别
+    quality = first("quality_grade")
+    if quality:
+        result["quality"] = quality
+
+    # 分类群（iconic_taxa）
+    iconic = first("iconic_taxa")
+    if iconic:
+        result["taxon"] = iconic
+
+    # 特定分类单元 ID
+    taxon_id = first("taxon_id")
+    if taxon_id:
+        try:
+            result["taxon_id"] = int(taxon_id)
+        except ValueError:
+            pass
+
+    # 月份
+    month = first("month")
+    if month:
+        result["month"] = month
+
+    # 地理圆形
+    lat = first("lat")
+    lng = first("lng")
+    radius = first("radius")
+    if lat and lng and radius:
+        try:
+            result["range"] = [float(lat), float(lng), float(radius)]
+        except ValueError:
+            pass
+
+    # 矩形区域
+    swlat = first("swlat")
+    swlng = first("swlng")
+    nelat = first("nelat")
+    nelng = first("nelng")
+    if swlat and swlng and nelat and nelng:
+        try:
+            result["bbox"] = [
+                float(swlat), float(swlng),
+                float(nelat), float(nelng),
+            ]
+        except ValueError:
+            pass
+
+    return result
+
+
+def get_taxon_style_id(
+    iconic_taxon_name: Optional[str],
+    quality_grade: Optional[str] = None,
+) -> str:
+    """根据 iconic_taxon_name 和 quality_grade 返回对应的 KML styleUrl。
+
+    研究级（research）使用圆形图标，其余使用空白旗帜图标。
+    """
     if not iconic_taxon_name:
-        return "#obsBlack"
-    color = TAXON_COLOR.get(str(iconic_taxon_name).strip(), "black")
-    return f"#obs{color.capitalize()}"
+        color = "black"
+    else:
+        color = TAXON_COLOR.get(str(iconic_taxon_name).strip(), "black")
+    suffix = "R" if quality_grade == "research" else ""
+    return f"#obs{color.capitalize()}{suffix}"
 
 
 def parse_args():
@@ -122,13 +274,111 @@ def parse_args():
         description="Generate a KML/KMZ track from iNaturalist observations."
     )
 
-    parser.add_argument("username", help="iNaturalist username")
-    parser.add_argument("start_date", help="Start date, YYYY-MM-DD")
+    parser.add_argument(
+        "start_date",
+        nargs="?",
+        default=None,
+        help="Start date, YYYY-MM-DD (optional if --url is provided)",
+    )
     parser.add_argument(
         "end_date",
         nargs="?",
         default=None,
         help="End date, YYYY-MM-DD. If omitted, same as start date.",
+    )
+
+    parser.add_argument(
+        "--url",
+        default=None,
+        help=(
+            "Paste an iNaturalist observations URL to auto-extract "
+            "all query parameters (d1, d2, user_id, place_id, "
+            "quality_grade, iconic_taxa, taxon_id, lat/lng/radius, "
+            "swlat/swlng/nelat/nelng, month). CLI args override URL params."
+        ),
+    )
+
+    parser.add_argument(
+        "--taxon-id",
+        type=int,
+        default=None,
+        help=(
+            "iNaturalist taxon ID filter (specific species/genus/etc.). "
+            "e.g. --taxon-id 1455918"
+        ),
+    )
+
+    parser.add_argument(
+        "-u", "--user",
+        default=None,
+        help="iNaturalist username filter",
+    )
+
+    parser.add_argument(
+        "-r", "--range",
+        nargs=3,
+        metavar=("LAT", "LNG", "RADIUS_KM"),
+        default=None,
+        help=(
+            "Geographic circle filter: latitude, longitude, radius in km. "
+            "e.g. --range 34.5978 113.8550 5.0"
+        ),
+    )
+
+    parser.add_argument(
+        "-b", "--bbox",
+        nargs=4,
+        metavar=("SWLAT", "SWLNG", "NELAT", "NELNG"),
+        default=None,
+        help=(
+            "Bounding box rectangle filter: southwest lat/lng, "
+            "northeast lat/lng. "
+            "e.g. --bbox 34.4557 112.9042 34.5123 112.9668"
+        ),
+    )
+
+    parser.add_argument(
+        "-m", "--month",
+        default=None,
+        help=(
+            "Month filter, comma-separated (1-12). "
+            "e.g. --month 7,8 for July and August. "
+            "Can be combined with date range."
+        ),
+    )
+
+    parser.add_argument(
+        "-p", "--place",
+        type=int,
+        default=None,
+        help=(
+            "iNaturalist place ID filter. "
+            "e.g. --place 6907 for a specific region. "
+            "Find place IDs from iNaturalist place URLs."
+        ),
+    )
+
+    parser.add_argument(
+        "-t", "--taxon",
+        default=None,
+        help=(
+            "Taxon filter. If numeric (e.g. 343621), treated as specific "
+            "taxon_id. If a name (e.g. Insecta,Aves), treated as "
+            "iconic_taxa. Valid iconic taxa: "
+            + ", ".join(VALID_ICONIC_TAXA)
+            + "."
+        ),
+    )
+
+    parser.add_argument(
+        "-q", "--quality",
+        type=str,
+        choices=["research", "needs_id"],
+        default=None,
+        help=(
+            "Quality grade filter: research=Research Grade, "
+            "needs_id=Needs ID. If omitted, all grades included."
+        ),
     )
 
     parser.add_argument(
@@ -237,13 +487,47 @@ def request_with_retry(
     return None
 
 
+def resolve_taxon_arg(
+    taxon_str: Optional[str],
+) -> tuple[Optional[str], Optional[int]]:
+    """解析 -t/--taxon 参数：全数字则当 taxon_id，否则当 iconic_taxa。
+
+    返回 (iconic_taxa, taxon_id)，其中一个为 None。
+    """
+    if not taxon_str:
+        return None, None
+
+    parts = [p.strip() for p in taxon_str.split(",") if p.strip()]
+    if not parts:
+        return None, None
+
+    # 全部为数字 → taxon_id（取第一个，API 只支持单 ID）
+    if all(p.isdigit() for p in parts):
+        return None, int(parts[0])
+
+    # 否则 → iconic_taxa
+    return taxon_str, None
+
+
 def get_observations(
     session: requests.Session,
-    username: str,
     start_date: str,
     end_date: str,
     locale: str,
     delay: float,
+    username: Optional[str] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    radius: Optional[float] = None,
+    swlat: Optional[float] = None,
+    swlng: Optional[float] = None,
+    nelat: Optional[float] = None,
+    nelng: Optional[float] = None,
+    month: Optional[str] = None,
+    iconic_taxa: Optional[str] = None,
+    quality_grade: Optional[str] = None,
+    place_id: Optional[int] = None,
+    taxon_id: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
 
     observations = []
@@ -253,7 +537,25 @@ def get_observations(
     print("=" * 60)
     print("Fetching iNaturalist observations")
     print("=" * 60)
-    print(f"User        : {username}")
+    if username:
+        print(f"User        : {username}")
+    if lat is not None and lng is not None and radius is not None:
+        print(f"Circle      : {lat}, {lng} (radius {radius} km)")
+    if swlat is not None and swlng is not None:
+        print(
+            f"Bounding box: SW({swlat}, {swlng}) "
+            f"NE({nelat}, {nelng})"
+        )
+    if month:
+        print(f"Month       : {month}")
+    if iconic_taxa:
+        print(f"Iconic taxa : {iconic_taxa}")
+    if quality_grade:
+        print(f"Quality     : {quality_grade}")
+    if place_id is not None:
+        print(f"Place ID    : {place_id}")
+    if taxon_id is not None:
+        print(f"Taxon ID    : {taxon_id}")
     print(f"Start date  : {start_date}")
     print(f"End date    : {end_date}")
     print(f"Locale      : {locale}")
@@ -261,7 +563,6 @@ def get_observations(
 
     while True:
         params = {
-            "user_id": username,
             "d1": start_date,
             "d2": end_date,
             "per_page": PER_PAGE,
@@ -270,6 +571,32 @@ def get_observations(
             "order": "asc",
             "locale": locale,
         }
+        if username:
+            params["user_id"] = username
+        if lat is not None:
+            params["lat"] = lat
+        if lng is not None:
+            params["lng"] = lng
+        if radius is not None:
+            params["radius"] = radius
+        if swlat is not None:
+            params["swlat"] = swlat
+        if swlng is not None:
+            params["swlng"] = swlng
+        if nelat is not None:
+            params["nelat"] = nelat
+        if nelng is not None:
+            params["nelng"] = nelng
+        if month:
+            params["month"] = month
+        if iconic_taxa:
+            params["iconic_taxa"] = iconic_taxa
+        if quality_grade:
+            params["quality_grade"] = quality_grade
+        if place_id is not None:
+            params["place_id"] = place_id
+        if taxon_id is not None:
+            params["taxon_id"] = taxon_id
 
         response = request_with_retry(session, API_URL, params)
 
@@ -388,18 +715,20 @@ def get_photo_url_from_photo(
     url = str(url).strip()
 
     size_map = {
-        1: "large.jpg",
-        2: "medium.jpg",
-        3: "small.jpg",
-        4: "original.jpg",
+        1: "large",
+        2: "medium",
+        3: "small",
+        4: "original",
     }
 
-    target = size_map[size_mode]
+    target = size_map.get(size_mode)
+    if target is None:
+        return url
 
-    # iNat API usually returns square.jpg. Also handle .jpeg.
+    # 匹配 /size.ext，保留原始扩展名（.jpg/.jpeg/.png/.webp 等）
     url = re.sub(
-        r"/(?:square|small|medium|large|original)\.(?:jpg|jpeg)$",
-        f"/{target}",
+        r"/(?:square|small|medium|large|original)\.([a-zA-Z0-9]+)$",
+        f"/{target}.\\1",
         url,
         flags=re.IGNORECASE,
     )
@@ -428,10 +757,157 @@ def get_all_photo_urls(
     return urls
 
 
+def get_photo_attributions(
+    observation: Dict[str, Any],
+    photos_mode: int,
+) -> List[str]:
+    """提取每张照片的版权/署名信息，与 get_all_photo_urls 一一对应。"""
+    if photos_mode == 0:
+        return []
+
+    photos = observation.get("photos")
+    if not isinstance(photos, list):
+        return []
+
+    attributions = []
+    # 兜底：无 attribution/license 时用观察者用户名
+    fallback_user = None
+    user_obj = observation.get("user")
+    if isinstance(user_obj, dict):
+        fallback_user = user_obj.get("login") or user_obj.get("name")
+
+    for photo in photos:
+        if not isinstance(photo, dict):
+            attributions.append("")
+            continue
+        # 优先用 attribution 完整字符串，其次用 license_code，最后兜底用户名
+        attr = photo.get("attribution")
+        if attr and str(attr).strip():
+            attributions.append(str(attr).strip())
+        else:
+            license_code = photo.get("license_code")
+            if license_code and str(license_code).strip():
+                attributions.append(f"License: {license_code}")
+            elif fallback_user:
+                attributions.append(f"Photo by {fallback_user}")
+            else:
+                attributions.append("")
+
+    return attributions
+
+
+def get_observer_username(observation: Dict[str, Any]) -> Optional[str]:
+    """从 observation.user.login 提取观察者用户名。"""
+    user = observation.get("user")
+    if isinstance(user, dict):
+        login = user.get("login")
+        if login:
+            return str(login).strip()
+    return None
+
+
+TAXA_API_URL = "https://api.inaturalist.org/v1/taxa"
+
+
+def fetch_taxa_details(
+    session: requests.Session,
+    taxon_ids: List[int],
+    locale: str,
+    delay: float,
+) -> Dict[int, Dict[str, Any]]:
+    """批量查询 taxa 详情，返回 {taxon_id: {name, rank, preferred_common_name}}。"""
+    if not taxon_ids:
+        return {}
+
+    unique_ids = list(set(t for t in taxon_ids if t and t > 0))
+    result: Dict[int, Dict[str, Any]] = {}
+    chunk_size = 200  # iNat API per_page 上限 200
+
+    for i in range(0, len(unique_ids), chunk_size):
+        chunk = unique_ids[i:i + chunk_size]
+        ids_str = ",".join(str(tid) for tid in chunk)
+        # 注意：taxa 批量查询用 ?id=1,2,3 查询参数，不能放在路径里
+        url = TAXA_API_URL
+        params = {"id": ids_str, "locale": locale, "per_page": chunk_size}
+
+        response = request_with_retry(session, url, params)
+        if response is None:
+            print(f"Warning: failed to fetch taxa details for {len(chunk)} IDs")
+            continue
+
+        try:
+            data = response.json()
+            for taxon in data.get("results", []):
+                tid = taxon.get("id")
+                if tid is not None:
+                    result[int(tid)] = {
+                        "name": taxon.get("name", ""),
+                        "rank": taxon.get("rank", ""),
+                        "preferred_common_name": taxon.get(
+                            "preferred_common_name", ""
+                        ),
+                    }
+        except (ValueError, KeyError) as e:
+            print(f"Warning: failed to parse taxa response: {e}")
+
+        if i + chunk_size < len(unique_ids):
+            time.sleep(delay)
+
+    print(f"Fetched details for {len(result)}/{len(unique_ids)} taxa")
+    return result
+
+
+def build_taxonomy_chain(
+    ancestor_ids: List[int],
+    species_taxon_id: Optional[int],
+    taxon_lookup: Dict[int, Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """根据 ancestor_ids + taxon_lookup 构建分类学层级列表。
+
+    过滤掉最顶层的 Life (stateofmatter)，并去重。
+    每个条目包含 id, name, rank, common_name。
+    """
+    chain = []
+    seen_ids = set()
+    for tid in ancestor_ids:
+        if tid in seen_ids:
+            continue
+        info = taxon_lookup.get(tid)
+        if not info:
+            continue
+        rank = info.get("rank", "")
+        # 过滤掉最顶层的 Life
+        if rank == "stateofmatter":
+            continue
+        seen_ids.add(tid)
+        chain.append(
+            {
+                "id": tid,
+                "name": info.get("name", ""),
+                "rank": rank,
+                "common_name": info.get("preferred_common_name", ""),
+            }
+        )
+    # 追加物种自身（如果不在 ancestor_ids 中）
+    if species_taxon_id and species_taxon_id not in seen_ids:
+        info = taxon_lookup.get(species_taxon_id)
+        if info:
+            chain.append(
+                {
+                    "id": species_taxon_id,
+                    "name": info.get("name", ""),
+                    "rank": info.get("rank", ""),
+                    "common_name": info.get("preferred_common_name", ""),
+                }
+            )
+    return chain
+
+
 def collect_track_points(
     observations: List[Dict[str, Any]],
     name_mode: int,
     photos_mode: int,
+    taxon_lookup: Optional[Dict[int, Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
 
     points = []
@@ -473,7 +949,22 @@ def collect_track_points(
             if not geoprivacy:
                 geoprivacy = None
 
+        quality_grade = observation.get("quality_grade")
+        if quality_grade is not None:
+            quality_grade = str(quality_grade).strip()
+            if not quality_grade:
+                quality_grade = None
+
+        place_guess = observation.get("place_guess")
+        if place_guess is not None:
+            place_guess = str(place_guess).strip()
+            if not place_guess:
+                place_guess = None
+
         iconic_taxon = None
+        min_species_taxon_id = None
+        taxon_id = None
+        ancestor_ids = []
         taxon_obj = observation.get("taxon")
         if isinstance(taxon_obj, dict):
             raw = taxon_obj.get("iconic_taxon_name")
@@ -481,6 +972,11 @@ def collect_track_points(
                 raw = str(raw).strip()
                 if raw:
                     iconic_taxon = raw
+            min_species_taxon_id = taxon_obj.get("min_species_taxon_id")
+            taxon_id = taxon_obj.get("id")
+            aid = taxon_obj.get("ancestor_ids")
+            if isinstance(aid, list):
+                ancestor_ids = [int(x) for x in aid if x is not None]
 
         observation_time = get_observation_time(observation)
         if observation_time:
@@ -490,6 +986,13 @@ def collect_track_points(
             observation,
             photos_mode,
         )
+
+        photo_attributions = get_photo_attributions(
+            observation,
+            photos_mode,
+        )
+
+        observer = get_observer_username(observation)
 
         if photo_urls:
             photo_count += 1
@@ -527,12 +1030,21 @@ def collect_track_points(
                     "latitude": latitude,
                     "longitude": longitude,
                     "geoprivacy": geoprivacy,
+                    "quality_grade": quality_grade,
+                    "place_guess": place_guess,
                     "iconic_taxon_name": iconic_taxon,
+                    "min_species_taxon_id": min_species_taxon_id,
+                    "ancestor_ids": ancestor_ids,
                     "time": observation_time,
                     "species": species,
                     "common_name": common_name,
                     "scientific_name": scientific_name,
                     "photo_urls": photo_urls,
+                    "photo_attributions": photo_attributions,
+                    "observer": observer,
+                    "taxonomy": build_taxonomy_chain(
+                        ancestor_ids, taxon_id, taxon_lookup or {}
+                    ),
                     "url": (
                         "https://www.inaturalist.org/"
                         f"observations/{observation_id}"
@@ -563,6 +1075,18 @@ def escape_xml(value: Any) -> str:
     return html.escape(str(value), quote=True)
 
 
+def format_time_display(time_str: str) -> str:
+    """将 ISO 时间转为 'YYYY-MM-DD HH:MM:SS' 显示格式。"""
+    # 2026-08-19T17:04:58+08:00 -> 2026-08-19 17:04:58
+    m = re.match(
+        r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})",
+        str(time_str),
+    )
+    if m:
+        return f"{m.group(1)} {m.group(2)}"
+    return str(time_str)
+
+
 def build_photo_html(
     point: Dict[str, Any],
     online: bool,
@@ -585,9 +1109,7 @@ def build_photo_html(
 
     parts = [
         "<br/>",
-        "<br/>",
-        "<b>Photos:</b>",
-        "<br/>",
+        f'<div id="photos_{obs_id}">',
     ]
 
     # 第一张始终显示
@@ -595,46 +1117,67 @@ def build_photo_html(
     parts.extend(
         [
             f'<a href="{escape_xml(urls[0])}">',
-            f'<img src="{escape_xml(first_src)}" width="600"/>',
+            f'<img src="{escape_xml(first_src)}" width="328"/>',
             "</a>",
             "<br/>",
         ]
     )
 
-    if len(urls) == 1:
-        return "".join(parts)
-
     # 剩余照片：隐藏，点击“查看更多”内联展开
-    extra_parts = []
-    for index, url in enumerate(urls[1:], start=2):
-        src = resolve_src(index, url)
-        extra_parts.extend(
-            [
-                f'<a href="{escape_xml(url)}">',
-                f'<img src="{escape_xml(src)}" width="600"/>',
-                "</a>",
-                "<br/>",
-            ]
+    if len(urls) > 1:
+        extra_parts = []
+        for index, url in enumerate(urls[1:], start=2):
+            src = resolve_src(index, url)
+            extra_parts.extend(
+                [
+                    f'<a href="{escape_xml(url)}">',
+                    f'<img src="{escape_xml(src)}" width="328"/>',
+                    "</a>",
+                    "<br/>",
+                ]
+            )
+    
+        more_id = f"more_{obs_id}"
+        parts.append(f'<div id="{more_id}" style="display:none;">')
+        parts.extend(extra_parts)
+        parts.append("</div>")
+        parts.append(
+            f'<a href="javascript:void(0)" '
+            f"onclick=\"document.getElementById('{more_id}')"
+            f".style.display='block';this.style.display='none';\">"
+            f"查看更多（共 {len(urls)} 张照片）"
+            f"</a>"
         )
 
-    more_id = f"more_{obs_id}"
-    parts.append(f'<div id="{more_id}" style="display:none;">')
-    parts.extend(extra_parts)
+    # 关闭照片容器 div
     parts.append("</div>")
-    parts.append(
-        f'<a href="javascript:void(0)" '
-        f"onclick=\"document.getElementById('{more_id}')"
-        f".style.display='block';this.style.display='none';\">"
-        f"查看更多（共 {len(urls)} 张照片）"
-        f"</a>"
-    )
+
+    # 图片版权/署名信息（去重，小字显示）
+    attributions = point.get("photo_attributions") or []
+    unique_attrs = []
+    seen = set()
+    for attr in attributions:
+        if attr and attr not in seen:
+            seen.add(attr)
+            unique_attrs.append(attr)
+
+    if unique_attrs:
+        parts.append("<br/><br/>")
+        parts.append(
+            '<span style="font-size:small;color:#666;">'
+        )
+        for i, attr in enumerate(unique_attrs):
+            if i > 0:
+                parts.append("<br/>")
+            parts.append(f"© {escape_xml(attr)}")
+        parts.append("</span>")
 
     return "".join(parts)
 
 
 def generate_kml(
     points: List[Dict[str, Any]],
-    username: str,
+    username: Optional[str],
     start_date: str,
     end_date: str,
     locale: str,
@@ -669,38 +1212,206 @@ def generate_kml(
             common_name = escape_xml(point["common_name"])
             scientific_name = escape_xml(point["scientific_name"])
             observation_url = escape_xml(point["url"])
+            obs_id = point["id"]
+
+            # 研究级别徽章
+            qg_badge = ""
+            if point.get("quality_grade"):
+                qg = point["quality_grade"]
+                if qg == "research":
+                    qg_badge = (
+                        '<span style="display:inline-block;'
+                        'padding:2px 10px;border-radius:10px;'
+                        'background:#66BB6A;color:#fff;'
+                        'font-size:small;font-weight:bold;'
+                        'margin-left:6px;vertical-align:middle;">'
+                        '研究级</span>'
+                    )
+                elif qg == "needs_id":
+                    qg_badge = (
+                        '<span style="display:inline-block;'
+                        'padding:2px 10px;border-radius:10px;'
+                        'background:#FFF59D;color:#666;'
+                        'font-size:small;font-weight:bold;'
+                        'margin-left:6px;vertical-align:middle;">'
+                        '待鉴定</span>'
+                    )
+                elif qg == "casual":
+                    qg_badge = (
+                        '<span style="display:inline-block;'
+                        'padding:2px 10px;border-radius:10px;'
+                        'background:#E0E0E0;color:#666;'
+                        'font-size:small;font-weight:bold;'
+                        'margin-left:6px;vertical-align:middle;">'
+                        '非正式</span>'
+                    )
+
+            # 标题：俗名 (学名) + 研究级别徽章，同一行
+            # 俗名可点击跳转到 iNaturalist 物种页
+            title_name_parts = []
+            if common_name:
+                mstid = point.get("min_species_taxon_id")
+                if mstid is not None:
+                    taxon_url = f"https://www.inaturalist.org/taxa/{mstid}"
+                    title_name_parts.append(
+                        f'<a href="{taxon_url}">{common_name}</a>'
+                    )
+                else:
+                    title_name_parts.append(common_name)
+            if scientific_name:
+                title_name_parts.append(f"(<i>{scientific_name}</i>)")
+            title_name = " ".join(title_name_parts) if title_name_parts else species
+            title_html = (
+                f'<div style="font-size:large;font-weight:bold;'
+                f'margin-bottom:6px;">{title_name}{qg_badge}</div>'
+            )
+
+            # 观察者链接
+            observer_html = ""
+            if point.get("observer"):
+                obs_user = escape_xml(point["observer"])
+                observer_url = (
+                    f"https://www.inaturalist.org/people/{obs_user}"
+                )
+                observer_html = (
+                    f'<b>👤</b>'
+                    f'<a href="{observer_url}">{obs_user}</a>'
+                    f"<br/>"
+                )
+
+            # 坐标隐私
+            geoprivacy_html = ""
+            if point.get("geoprivacy"):
+                geoprivacy_html = (
+                    f" &nbsp;({escape_xml(point['geoprivacy'])})"
+                )
+
+            # 位置描述
+            place_guess_html = ""
+            if point.get("place_guess"):
+                place_guess_html = (
+                    f'<b>🗺️</b>'
+                    f'{escape_xml(point["place_guess"])}'
+                    f"<br/>"
+                )
+
+            # 照片尺寸切换按钮
+            photo_btns = ""
+            if point.get("photo_urls"):
+                btn_js = (
+                    "var c=document.getElementById('photos_%s');"
+                    "if(!c)return;"
+                    "var re=/(square|small|medium|large|original)\\.([a-z0-9]+)/i;"
+                    "var imgs=c.getElementsByTagName('img');"
+                    "for(var i=0;i<imgs.length;i++)"
+                    "{imgs[i].src=imgs[i].src.replace(re,'%s.$2');}"
+                    "var lnks=c.getElementsByTagName('a');"
+                    "for(var i=0;i<lnks.length;i++)"
+                    "{lnks[i].href=lnks[i].href.replace(re,'%s.$2');}"
+                )
+                sizes = ["small", "medium", "large", "original"]
+                btns = []
+                for sz in sizes:
+                    js = btn_js % (obs_id, sz, sz)
+                    btns.append(
+                        f'<button type="button" '
+                        f'onclick="{js}" '
+                        f'style="display:inline-block;padding:2px 8px;'
+                        f'margin:2px;border:1px solid #999;border-radius:3px;'
+                        f'background:#f5f5f5;color:#333;font-size:small;'
+                        f'cursor:pointer;">{sz}</button>'
+                    )
+                photo_btns = (
+                    "<div style='margin:4px 0;'>"
+                    + "".join(btns)
+                    + "</div>"
+                )
+
+            # 分类学层级（iNat 风格嵌套树）
+            taxonomy_html = ""
+            taxonomy = point.get("taxonomy") or []
+            if taxonomy:
+                rank_cn = {
+                    "kingdom": "界", "phylum": "门", "subphylum": "亚门",
+                    "class": "纲", "subclass": "亚纲", "order": "目",
+                    "suborder": "亚目", "infraorder": "下目",
+                    "superfamily": "总科", "family": "科",
+                    "subfamily": "亚科", "tribe": "族",
+                    "genus": "属", "species": "种",
+                    "subspecies": "亚种",
+                }
+                last_idx = len(taxonomy) - 1
+                tree_parts = ['<div class="taxonomy">']
+                for idx, t in enumerate(taxonomy):
+                    tid = t.get("id")
+                    name = t.get("name", "")
+                    rank = t.get("rank", "")
+                    common = t.get("common_name", "")
+                    label = rank_cn.get(rank, rank)
+                    if not name:
+                        continue
+                    taxon_url = f"https://www.inaturalist.org/taxa/{tid}"
+                    is_current = idx == last_idx
+                    cur_class = ' class="current"' if is_current else ""
+
+                    # 俗名链接
+                    com_html = ""
+                    if common and common != name:
+                        com_html = (
+                            f'<a class="comname" href="{taxon_url}">'
+                            f'{common}</a> '
+                        )
+
+                    # 阶元 + 学名链接
+                    sci_html = (
+                        f'<a class="sciname" href="{taxon_url}">'
+                        f'<span class="rank">{label}</span>&nbsp;{name}</a>'
+                    )
+
+                    tree_parts.append(
+                        f'<ul><li{cur_class}><div class="name-row">'
+                        f'{com_html}{sci_html}</div>'
+                    )
+                # 闭合所有嵌套标签
+                tree_parts.append("</li></ul>" * len(taxonomy))
+                tree_parts.append("</div>")
+                taxonomy_html = "".join(tree_parts)
 
             description_parts = [
                 "<![CDATA[",
-                "<b>iNaturalist Observation</b>",
-                "<br/>",
-                f"<b>ID:</b> {point['id']}",
-                "<br/>",
-                f"<b>俗名:</b> {common_name}",
-                "<br/>",
-                f"<b>学名:</b> <i>{scientific_name}</i>",
-                "<br/>",
-                f"<b>Time:</b> {escape_xml(point['time'])}",
-                "<br/>",
-                f"<b>Latitude:</b> {point['latitude']:.10f}",
-                "<br/>",
-                f"<b>Longitude:</b> {point['longitude']:.10f}",
-                "<br/>",
+                "<style>"
+                "a{color:#000;text-decoration:none;}"
+                "a:visited{color:#000;}"
+                "a:hover{text-decoration:underline;}"
+                ".taxonomy{font-size:small;margin-top:6px;line-height:1.6;}"
+                ".taxonomy ul{list-style:none;margin:0;padding-left:14px;}"
+                ".taxonomy>div>ul{padding-left:0;}"
+                ".taxonomy li{margin:1px 0;}"
+                ".taxonomy .comname{font-weight:bold;color:#222;}"
+                ".taxonomy .sciname{color:#777;font-size:0.9em;}"
+                ".taxonomy .rank{color:#aaa;font-size:0.85em;}"
+                ".taxonomy .current{background:#e8f5e9;border-radius:3px;"
+                "padding:1px 4px;display:inline-block;}"
+                "</style>",
+                title_html,
             ]
-
-            if point.get("geoprivacy"):
-                description_parts.extend(
-                    [
-                        f"<b>Geoprivacy:</b> "
-                        f"{escape_xml(point['geoprivacy'])}",
-                        "<br/>",
-                    ]
-                )
 
             description_parts.extend(
                 [
-                    f'<b>iNaturalist:</b> '
-                    f'<a href="{observation_url}">{observation_url}</a>',
+                    f"<b>📅</b>"
+                    f"{escape_xml(format_time_display(point['time']))}",
+                    "<br/>",
+                    place_guess_html,
+                    f"<b>📍</b>"
+                    f"{point['latitude']:.10f}, {point['longitude']:.10f}"
+                    f"{geoprivacy_html}",
+                    "<br/>",
+                    f'<b>🆔</b>'
+                    f'<a href="{observation_url}">{obs_id}</a>',
+                    " ",
+                    observer_html,
+                    taxonomy_html,
+                    photo_btns,
                 ]
             )
 
@@ -716,13 +1427,21 @@ def generate_kml(
 
             description = "".join(description_parts)
 
-            style_url = get_taxon_style_id(point.get("iconic_taxon_name"))
+            style_url = get_taxon_style_id(
+                point.get("iconic_taxon_name"),
+                point.get("quality_grade"),
+            )
+
+            # 坐标被遮盖时，名称前加 *
+            display_name = species
+            if point.get("geoprivacy") == "obscured":
+                display_name = f"*{species}"
 
             taxon_group = point.get("iconic_taxon_name") or "Unknown"
             grouped_placemarks.setdefault(taxon_group, []).append(
                 f"""
       <Placemark>
-        <name>{species}</name>
+        <name>{display_name}</name>
         <description>{description}</description>
         <styleUrl>{style_url}</styleUrl>
         <TimeStamp>
@@ -759,17 +1478,32 @@ def generate_kml(
     else:
         placemark_section = ""
 
-    # 按分类群颜色生成共享 Style
+    # 按分类群颜色 + 研究级别生成共享 Style
+    # 普通：空白旗帜（wht-blank），研究级：圆形（wht-circle）
     style_defs = []
     for color_key, color_hex in COLOR_KML.items():
-        style_id = f"obs{color_key.capitalize()}"
+        cap = color_key.capitalize()
+        # 普通（空白旗帜）
         style_defs.append(
-            f"""    <Style id="{style_id}">
+            f"""    <Style id="obs{cap}">
       <IconStyle>
         <color>{color_hex}</color>
         <scale>1.2</scale>
         <Icon>
-          <href>{PLACEMARK_ICON}</href>
+          <href>{PLACEMARK_ICON_BLANK}</href>
+        </Icon>
+      </IconStyle>
+    </Style>
+"""
+        )
+        # 研究级（圆形）
+        style_defs.append(
+            f"""    <Style id="obs{cap}R">
+      <IconStyle>
+        <color>{color_hex}</color>
+        <scale>1.2</scale>
+        <Icon>
+          <href>{PLACEMARK_ICON_CIRCLE}</href>
         </Icon>
       </IconStyle>
     </Style>
@@ -784,7 +1518,7 @@ def generate_kml(
   <Document>
     <name>
       iNatObsTracker -
-      {escape_xml(username)} -
+      {escape_xml(username) if username else "range"} -
       {escape_xml(start_date)} -
       {escape_xml(end_date)}
     </name>
@@ -796,6 +1530,7 @@ def generate_kml(
 {style_section}
     <Placemark>
       <name>iNaturalist Track</name>
+      <visibility>0</visibility>
       <Style>
         <LineStyle>
           <width>4</width>
@@ -936,10 +1671,68 @@ def main():
 
     args = parse_args()
 
-    username = args.username.strip()
+    # 如果提供了 --url，从 URL 中提取参数，仅填充未通过 CLI 指定的参数
+    if args.url:
+        url_params = extract_params_from_url(args.url)
+        print(f"Extracted {len(url_params)} parameter(s) from URL")
+        for key, value in url_params.items():
+            if getattr(args, key, None) is None:
+                setattr(args, key, value)
 
-    if not username:
-        print("Error: username cannot be empty.")
+    username = args.user.strip() if args.user else None
+
+    # 解析地理圆形过滤器
+    lat = lng = radius = None
+    if args.range:
+        try:
+            lat = float(args.range[0])
+            lng = float(args.range[1])
+            radius = float(args.range[2])
+        except (ValueError, IndexError):
+            print(
+                "Error: --range requires three numeric values: "
+                "LAT LNG RADIUS_KM"
+            )
+            sys.exit(1)
+        if radius <= 0:
+            print("Error: --range RADIUS_KM must be positive.")
+            sys.exit(1)
+
+    # 解析矩形区域过滤器（西南角 + 东北角）
+    swlat = swlng = nelat = nelng = None
+    if args.bbox:
+        try:
+            swlat = float(args.bbox[0])
+            swlng = float(args.bbox[1])
+            nelat = float(args.bbox[2])
+            nelng = float(args.bbox[3])
+        except (ValueError, IndexError):
+            print(
+                "Error: --bbox requires four numeric values: "
+                "SWLAT SWLNG NELAT NELNG"
+            )
+            sys.exit(1)
+        if nelat <= swlat or nelng <= swlng:
+            print(
+                "Error: --bbox northeast corner must be greater "
+                "than southwest corner."
+            )
+            sys.exit(1)
+
+    # 至少需要一个过滤器
+    if not username and lat is None and swlat is None and args.place is None:
+        print(
+            "Error: at least one filter is required. "
+            "Use --user USERNAME, --range LAT LNG RADIUS_KM, "
+            "--bbox SWLAT SWLNG NELAT NELNG, and/or --place PLACE_ID."
+        )
+        sys.exit(1)
+
+    if not args.start_date:
+        print(
+            "Error: start date is required. "
+            "Provide it as a positional argument or via --url (d1)."
+        )
         sys.exit(1)
 
     try:
@@ -963,12 +1756,20 @@ def main():
         if output_file.suffix.lower() == ".kml":
             output_file = output_file.with_suffix(".kmz")
     else:
+        name_part = username if username else "range"
         output_file = Path(
-            f"{username}_{start_date}_{end_date}.kmz"
+            f"{name_part}_{start_date}_{end_date}.kmz"
         )
 
     session = requests.Session()
     session.headers.update(HEADERS)
+
+    # 解析 -t/--taxon：数字→taxon_id，名称→iconic_taxa
+    # --taxon-id 显式指定时优先
+    resolved_iconic, resolved_taxon_id = resolve_taxon_arg(args.taxon)
+    if args.taxon_id is not None:
+        resolved_taxon_id = args.taxon_id
+        resolved_iconic = None
 
     temp_directory = None
 
@@ -979,17 +1780,51 @@ def main():
 
         observations = get_observations(
             session=session,
-            username=username,
             start_date=start_date,
             end_date=end_date,
             locale=locale,
             delay=args.delay,
+            username=username,
+            lat=lat,
+            lng=lng,
+            radius=radius,
+            swlat=swlat,
+            swlng=swlng,
+            nelat=nelat,
+            nelng=nelng,
+            month=args.month,
+            iconic_taxa=resolved_iconic,
+            quality_grade=args.quality,
+            place_id=args.place,
+            taxon_id=resolved_taxon_id,
         )
 
         if not observations:
             print()
             print("No observations found.")
             sys.exit(0)
+
+        # ====================================================
+        # 1.5. Fetch taxonomy details (ancestor names)
+        # ====================================================
+
+        all_taxon_ids: set = set()
+        for obs in observations:
+            taxon_obj = obs.get("taxon")
+            if isinstance(taxon_obj, dict):
+                tid = taxon_obj.get("id")
+                if tid is not None:
+                    all_taxon_ids.add(int(tid))
+                for aid in taxon_obj.get("ancestor_ids", []):
+                    if aid is not None:
+                        all_taxon_ids.add(int(aid))
+
+        taxon_lookup = fetch_taxa_details(
+            session=session,
+            taxon_ids=list(all_taxon_ids),
+            locale=locale,
+            delay=args.delay,
+        )
 
         # ====================================================
         # 2. Extract GPS + time + names + photos
@@ -999,6 +1834,7 @@ def main():
             observations=observations,
             name_mode=args.name_mode,
             photos_mode=args.photos,
+            taxon_lookup=taxon_lookup,
         )
 
         if not points:
@@ -1095,6 +1931,29 @@ def main():
         print(f"Points : {len(points)}")
         print(f"Locale : {locale}")
 
+        if username:
+            print(f"User   : {username}")
+        if lat is not None:
+            print(
+                f"Range  : {lat}, {lng} "
+                f"(radius {radius} km)"
+            )
+        if swlat is not None:
+            print(
+                f"BBox   : SW({swlat}, {swlng}) "
+                f"NE({nelat}, {nelng})"
+            )
+        if args.month:
+            print(f"Month  : {args.month}")
+        if args.taxon:
+            print(f"Taxon  : {args.taxon}")
+        if args.quality:
+            print(f"Quality: {args.quality}")
+        if args.place is not None:
+            print(f"Place  : {args.place}")
+        if args.taxon_id is not None:
+            print(f"TaxonID: {args.taxon_id}")
+
         name_mode_text = {
             0: "Common + Scientific",
             1: "Common name",
@@ -1107,10 +1966,10 @@ def main():
 
         photo_mode_text = {
             0: "Disabled",
-            1: "large.jpg",
-            2: "medium.jpg",
-            3: "small.jpg",
-            4: "original.jpg",
+            1: "large",
+            2: "medium",
+            3: "small",
+            4: "original",
         }[args.photos]
 
         if args.mode == "online":

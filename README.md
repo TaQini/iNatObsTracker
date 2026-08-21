@@ -1,58 +1,173 @@
 # iNatObsTracker
 
-Generate KML tracks from [iNaturalist](https://www.inaturalist.org/) observations.
+Generate KML/KMZ tracks from [iNaturalist](https://www.inaturalist.org/) observations.
 
-iNatObsTracker retrieves observations for a specified iNaturalist user and date range, extracts observations with both GPS coordinates and observation times, and converts them into a KML track that can be viewed in Google Earth and other GIS applications.
+iNatObsTracker retrieves observations using flexible query filters (user, geographic range, bounding box, month, taxon, quality grade) and a date range, extracts observations with both GPS coordinates and observation times, and converts them into a KML/KMZ track viewable in Google Earth, QGIS, and other GIS applications.
 
-> 📖 **Chinese documentation:** [README_zh.md](README_zh.md)
+> 📖 **中文文档:** [README_zh.md](README_zh.md)
 
 ## Features
 
-- Query iNaturalist observations by username
+### Query Filters
 
-- Specify a start date and end date
+- **By user** (`--user` / `-u`): filter by iNaturalist username
+- **By circle** (`--range` / `-r`): filter by geographic circle (center + radius in km)
+- **By bounding box** (`--bbox` / `-b`): filter by rectangular area (SW + NE corners)
+- **By place** (`--place` / `-p`): filter by iNaturalist place ID (e.g. `6907`)
+- **By month** (`--month` / `-m`): filter by month(s), e.g. `7,8` for July and August
+- **By taxon** (`--taxon` / `-t`): smart detection — numeric values (e.g. `343621`) treated as specific `taxon_id`; names (e.g. `Insecta,Aves`) treated as `iconic_taxa` groups
+- **By taxon ID** (`--taxon-id`): filter by a specific taxon ID (species/genus/etc.)
+- **By quality grade** (`--quality` / `-q`): filter by `research` or `needs_id`
+- **Easy mode** (`--url`): paste an iNaturalist observations URL to auto-extract all parameters
+- At least one of `--user`, `--range`, `--bbox`, or `--place` is required; all filters can be combined
+
+### Observation Data
 
 - Extract GPS coordinates directly from the iNaturalist API
-
 - Extract observation times
-
-- Generate chronological KML tracks
-
+- Generate chronological KML tracks (`gx:Track`)
 - Add individual observation placemarks
-
-- Display species names in different formats
-
-- Support iNaturalist locale selection
-
-- Default to Simplified Chinese common names
-
+- Display species names in common, scientific, or both formats
+- Support iNaturalist locale selection (default: Simplified Chinese)
 - No local species database required
-
 - Uses the official iNaturalist API
 
-- Taxon-based subfolder grouping under Observations
+### Placemark Organization & Icons
 
-- Color-coded placemark icons by taxonomic group
+- **Taxon subfolders**: placemarks grouped under `Observations` by `iconic_taxon_name` (Insecta, Aves, Plantae, etc.)
+- **Color-coded icons** by taxonomic group (7 colors)
+- **Research-grade circle icons**: observations with `quality_grade=research` use a circle icon; others use a blank paddle
+- **Obscured coordinate marker**: placemark name prefixed with `*` when `geoprivacy=obscured`
 
-- Geoprivacy status display in placemark descriptions
+### Placemark Descriptions
+
+Each placemark balloon includes:
+
+- **Title**: common name (clickable, links to the iNaturalist taxon page) + scientific name + quality grade badge (all on one line)
+  - Research grade: light green background, white text "研究级"
+  - Needs ID: light yellow background, gray text "待鉴定"
+  - Casual: gray background, gray text "随意"
+- Observation date (formatted as `YYYY-MM-DD HH:MM:SS`)
+- Location description (`place_guess` field, e.g. "Beijing, Beijing, CN")
+- Location coordinates (latitude, longitude) + geoprivacy status (if set)
+- **Observation ID** as a clickable link to the original iNaturalist observation
+- **Observer username** as a clickable link to their iNaturalist profile
+- **Taxonomy hierarchy tree**: full classification chain from kingdom to species, iNat-style nested indented display, each taxon clickable; current species highlighted
+- **Photo size switcher** (4 buttons: small / medium / large / original)
+- **Embedded photos** with inline "查看更多" expand (no external redirect)
+- **Photo copyright/attribution** (deduplicated, small gray text)
+
+### Photo Embedding
+
+- Default photo size: `large` (`--photos 1`, always on by default)
+- Three photo source modes (`--mode`): `online`, `offline`, `mixed`
+- Only the first photo shown by default; click "查看更多" to inline-expand the rest
+- **Photo size switcher**: four buttons (`small`, `medium`, `large`, `original`) above the photos — click to instantly switch all photo URLs to the selected size
+- Copyright info shown for every observation (single or multiple photos)
+
+### Output
 
 - KMZ output with embedded or online-referenced photos
+- Track (`iNaturalist Track`) hidden by default — toggle on in the layer panel
+- Output filename auto-generated from filter and date range
 
-### 📷 Observation Photos
+## Quick Start
 
-iNatObsTracker embeds or references observation photos in the generated KMZ. Photos are viewable directly in Google Earth and other KMZ-compatible applications.
+```bash
+pip install requests
+```
 
-**Display behavior:** Only the first photo is shown by default. Click **"查看更多"** to inline-expand the remaining photos inside the placemark balloon (no external redirect).
+### By user
 
-**Photo size** (`--photos`, default: `1`):
+```bash
+python iNatObsTracker.py 2026-08-20 2026-08-25 --user taqini
+```
 
-- `--photos 1`: large.jpg (default)
-- `--photos 2`: medium.jpg
-- `--photos 3`: small.jpg
-- `--photos 4`: original.jpg
-- `--photos 0`: disable photos
+### By geographic circle
 
-**Photo source mode** (`--mode`, default: `online`):
+```bash
+python iNatObsTracker.py 2026-08-20 -r 34.5978 113.8550 5.0
+```
+
+### By bounding box
+
+```bash
+python iNatObsTracker.py 2026-08-20 -b 34.4557 112.9042 34.5123 112.9668
+```
+
+### By place ID
+
+```bash
+python iNatObsTracker.py 2026-08-20 -p 6907
+```
+
+### By specific species (`-t` with numeric ID)
+
+```bash
+python iNatObsTracker.py 1999-08-20 2026-08-20 -t 343621 -u taqini
+```
+
+`-t` auto-detects: numeric values → specific `taxon_id`; names (e.g. `Insecta,Aves`) → `iconic_taxa` groups.
+
+### Paste an iNaturalist URL (auto-extract all params)
+
+```bash
+python iNatObsTracker.py --url "https://www.inaturalist.org/observations?d1=2024-08-07&place_id=6907&user_id=renko30830&iconic_taxa=Aves"
+```
+
+### Combined filters
+
+```bash
+python iNatObsTracker.py 2020-01-01 2026-12-31 -r 34.5 113.8 50 -m 7,8 -t Insecta,Aves -q research
+```
+
+## Query Filters
+
+### Required (at least one)
+
+| Option | Args | Description |
+|--------|------|-------------|
+| `-u`, `--user` | `USERNAME` | iNaturalist username |
+| `-r`, `--range` | `LAT LNG RADIUS` | Geographic circle, radius in km |
+| `-b`, `--bbox` | `SWLAT SWLNG NELAT NELNG` | Rectangular area, SW corner + NE corner |
+| `-p`, `--place` | `PLACE_ID` | iNaturalist place ID (e.g. `6907`) |
+
+### Optional (can be combined with any required filter)
+
+| Option | Args | Description |
+|--------|------|-------------|
+| `-m`, `--month` | `MONTHS` | Comma-separated months (1–12), e.g. `7,8` |
+| `-t`, `--taxon` | `TAXA` | Taxon filter: numeric (e.g. `343621`) → specific `taxon_id`; names (e.g. `Insecta,Aves`) → `iconic_taxa` groups |
+| `--taxon-id` | `TAXON_ID` | Specific taxon ID (species/genus/etc.), e.g. `1455918` |
+| `-q`, `--quality` | `research` / `needs_id` | Quality grade filter |
+| `--url` | `URL` | Paste an iNaturalist observations URL to auto-extract all parameters |
+
+**`--taxon` usage:** numeric values (e.g. `343621`) → specific `taxon_id`; names → `iconic_taxa` groups. Valid group names: `Aves`, `Insecta`, `Plantae`, `Fungi`, `Mammalia`, `Reptilia`, `Amphibia`, `Arachnida`, `Mollusca`, `Actinopterygii`, `Protozoa`, `Chromista`
+
+## Date Range
+
+Positional arguments. Required unless `--url` provides `d1`/`d2`:
+
+```bash
+python iNatObsTracker.py START_DATE [END_DATE]
+```
+
+- Single date: `2026-08-20` (end date defaults to same day)
+- Range: `2026-08-13 2026-08-20`
+
+## Photo Options
+
+### `--photos` (default: `1`)
+
+| Value | Size |
+|------:|------|
+| `0` | Disabled |
+| `1` | large.jpg (default) |
+| `2` | medium.jpg |
+| `3` | small.jpg |
+| `4` | original.jpg |
+
+### `--mode` (default: `online`)
 
 | Mode | Download | First photo | Remaining photos |
 |------|----------|-------------|------------------|
@@ -60,187 +175,21 @@ iNatObsTracker embeds or references observation photos in the generated KMZ. Pho
 | `offline` | all | local | local |
 | `mixed` | first only | local | online URL |
 
-## Example
+## Name Display (`--name-mode`, default: `1`)
 
-Example of an iNaturalist observation track generated by iNatObsTracker and opened with Google Earth / Ovital Map:
-
-![iNatObsTracker google earth](google_earth.png)
-
-![iNatObsTracker ovital](ovital_map.jpg)
-
-## Requirements
-
-- Python 3.8+
-
-- `requests`
-
-Install the dependency:
-
-```bash
-
-pip install requests
-
-```
-
-## Installation
-
-```bash
-
-git clone https://github.com/YOUR_USERNAME/iNatObsTracker.git
-
-cd iNatObsTracker
-
-pip install -r requirements.txt
-
-```
-
-## Basic Usage
-
-```bash
-
-python iNatObsTracker.py USERNAME START_DATE END_DATE
-
-```
-
-Example:
-
-```bash
-
-python iNatObsTracker.py taqini 2026-08-20 2026-08-25
-
-```
-
-The output will be:
-
-```text
-
-taqini_2026-08-20_2026-08-25.kmz
-
-```
-
-## Name Display
-
-The `--name-mode` option controls species names in the KML and console output.
-
-### Common name
-
-```bash
-
-python iNatObsTracker.py taqini 2026-08-20 2026-08-25 --name-mode 1
-
-```
-
-### Scientific name
-
-```bash
-
-python iNatObsTracker.py taqini 2026-08-20 2026-08-25 --name-mode 2
-
-```
-
-### Common name + scientific name
-
-```bash
-
-python iNatObsTracker.py taqini 2026-08-20 2026-08-25 --name-mode 0
-
-```
-
-| Value | Description |
-
-|------:|-------------|
-
+| Value | Display |
+|------:|---------|
 | `0` | Common name + scientific name |
-
 | `1` | Common name |
-
 | `2` | Scientific name |
 
-Default: `1`
+## Locale (`--locale`, default: `zh-CN`)
 
-## Language / Locale
+Controls the iNaturalist locale for localized common names. Examples: `zh-CN`, `en-US`, `zh-TW`.
 
-The `--locale` option controls the iNaturalist locale used for localized common names.
+## Taxon Color Reference
 
-Default:
-
-```text
-
-zh-CN
-
-```
-
-Simplified Chinese:
-
-```bash
-
-python iNatObsTracker.py taqini 2026-08-20 2026-08-25 --locale zh-CN
-
-```
-
-English:
-
-```bash
-
-python iNatObsTracker.py taqini 2026-08-20 2026-08-25 --locale en-US
-
-```
-
-Traditional Chinese:
-
-```bash
-
-python iNatObsTracker.py taqini 2026-08-20 2026-08-25 --locale zh-TW
-
-```
-
-The localized common name is obtained from the iNaturalist API's `preferred_common_name` field. No local species database is required.
-
-## Output
-
-The generated KMZ contains a chronological `gx:Track`.
-
-Each track point contains:
-
-- Observation time
-
-- Latitude
-
-- Longitude
-
-For example:
-
-```text
-
-Time:
-
-2026-08-20T08:31:25+08:00
-
-GPS:
-
-34.5295916667, 113.0052833333
-
-```
-
-The KMZ also contains individual observation placemarks, organized into **subfolders by taxonomic group** (`iconic_taxon_name`, e.g. Insecta, Aves, Plantae). Each placemark includes:
-
-- Species name
-
-- Observation ID
-
-- Observation time
-
-- Latitude
-
-- Longitude
-
-- Geoprivacy status (if the observation has one)
-
-- Link to the original iNaturalist observation
-
-- Embedded photos (first photo shown, rest expandable via "查看更多")
-
-Placemark icons are **color-coded by taxon group**:
+Placemark icons are color-coded by `iconic_taxon_name`:
 
 | Color | Taxonomic groups |
 |-------|-----------------|
@@ -252,309 +201,53 @@ Placemark icons are **color-coded by taxon group**:
 | Purple | Protozoans |
 | Black | Unknown |
 
+Research-grade observations use a **circle** icon (`wht-circle.png`); all others use a **blank paddle** (`wht-blank.png`). Colors apply to both shapes.
+
+## Other Options
+
+| Option | Description | Default |
+|--------|-------------|---------|
+| `-o`, `--output` | Output KMZ filename | auto-generated |
+| `--no-placemarks` | Generate only the track, omit placemarks | off |
+| `--delay` | Delay between API requests (seconds) | `0.15` |
+
 ## Supported Applications
 
-The generated KML can be opened with:
-
-- Google Earth Pro
-
-- Google Earth
-
+- Google Earth Pro / Google Earth
 - QGIS
-
 - ArcGIS
-
-- Other KML-compatible GIS software
-
-## Command Line Options
-
-```text
-
-python iNatObsTracker.py USERNAME START_DATE END_DATE [OPTIONS]
-
-```
-
-### `--locale`
-
-Specify the iNaturalist locale.
-
-Default:
-
-```text
-
-zh-CN
-
-```
-
-Example:
-
-```bash
-
---locale en-US
-
-```
-
-### `--name-mode`
-
-Control species name display.
-
-```text
-
-0 = Common name + scientific name
-
-1 = Common name
-
-2 = Scientific name
-
-```
-
-Default:
-
-```text
-
-1
-
-```
-
-### `--photos`
-
-Photo size. Default: `1` (large).
-
-```text
-
-0 = disabled
-
-1 = large.jpg
-
-2 = medium.jpg
-
-3 = small.jpg
-
-4 = original.jpg
-
-```
-
-### `--mode`
-
-Photo source mode. Default: `online`.
-
-| Mode | Behavior |
-|------|----------|
-| `online` | All photos use iNaturalist online URLs, no download |
-| `offline` | Download all photos into KMZ, all use local paths |
-| `mixed` | Download only the first photo, remaining use online URLs |
-
-### `-o`, `--output`
-
-Specify the output KMZ filename.
-
-Example:
-
-```bash
-
-python iNatObsTracker.py \
-
-    taqini \
-
-    2026-08-20 \
-
-    2026-08-25 \
-
-    -o birding_track.kmz
-
-```
-
-### `--no-placemarks`
-
-Generate only the track and omit individual observation placemarks.
-
-```bash
-
-python iNatObsTracker.py \
-
-    taqini \
-
-    2026-08-20 \
-
-    2026-08-25 \
-
-    --no-placemarks
-
-```
-
-### `--delay`
-
-Specify the delay between API requests.
-
-Default: `0.15` seconds.
-
-```bash
-
-python iNatObsTracker.py \
-
-    taqini \
-
-    2026-08-20 \
-
-    2026-08-25 \
-
-    --delay 0.5
-
-```
-
-## Typical Workflow
-
-```text
-
-iNaturalist observations
-
-          |
-
-          v
-
-    iNatObsTracker
-
-          |
-
-          v
-
- GPS + observation time
-
-          |
-
-          v
-
-       KML file
-
-          |
-
-          v
-
- Google Earth / QGIS / Ovital Map
-
-```
-
-Example:
-
-```bash
-
-python iNatObsTracker.py \
-
-    taqini \
-
-    2026-08-20 \
-
-    2026-08-25 \
-
-    --locale zh-CN \
-
-    --name-mode 1
-
-```
+- Ovital Map (奥维地图)
+- Other KML/KMZ-compatible GIS software
 
 ## How It Works
 
-iNatObsTracker uses the official iNaturalist API to retrieve observations.
+iNatObsTracker uses the official iNaturalist API (`https://api.inaturalist.org/v1/observations`). For each observation it reads:
 
-For each observation, it checks:
+- `location` — GPS coordinates
+- `time_observed_at` — observation time
+- `taxon.preferred_common_name` — localized common name
+- `taxon.name` — scientific name
+- `taxon.iconic_taxon_name` — taxonomic group for coloring and grouping
+- `taxon.min_species_taxon_id` — species ID (used for common name link)
+- `taxon.ancestor_ids` — list of ancestor taxon IDs (used to build the taxonomy hierarchy tree)
+- `geoprivacy` — coordinate privacy status
+- `quality_grade` — research / needs_id / casual
+- `place_guess` — location description
+- `user.login` — observer username
+- `photos[].attribution` / `photos[].license_code` — photo copyright
 
-```text
+After fetching observations, the tool batch-queries the taxa API (`https://api.inaturalist.org/v1/taxa?id=...`) to retrieve names, ranks, and localized common names for all ancestor taxa, used to build the taxonomy hierarchy tree.
 
-location
-
-time_observed_at
-
-taxon.preferred_common_name
-
-taxon.name
-
-```
-
-An observation is included in the track only when both GPS coordinates and observation time are available.
-
-GPS coordinates are read from the iNaturalist `location` field, for example:
-
-```json
-
-{
-
-    "location": "34.5295916667,113.0052833333"
-
-}
-
-```
-
-Observation time is obtained primarily from:
-
-```text
-
-time_observed_at
-
-```
-
-The observations are sorted chronologically and written to a KML `gx:Track`.
-
-## Why iNatObsTracker?
-
-iNaturalist is excellent for recording observations, but observation records are not the same as a continuous GPS track.
-
-iNatObsTracker provides a simple way to reconstruct a time-ordered spatial track from observations made during a birding or biodiversity survey.
-
-It can be useful for:
-
-- Birding trips
-
-- Biodiversity surveys
-
-- Field research
-
-- Naturalist observations
-
-- Reconstructing field routes
-
-- Visualizing observation locations
-
-- Combining species observations with geographic tracks
+An observation is included only when both GPS coordinates and observation time are available. Observations are sorted chronologically and written to a KML `gx:Track`.
 
 ## Limitations
 
-iNatObsTracker generates a track from observation locations. It is **not** a replacement for a dedicated GPS track recorder.
-
-The generated track only contains locations where observations were made. The line between two observations represents a connection between observation points rather than the actual path traveled between them.
-
-Therefore, the accuracy of the reconstructed track depends on:
-
-- Number of observations
-
-- Spatial distribution of observations
-
-- Accuracy of observation GPS coordinates
-
-- Accuracy of observation timestamps
-
-## API
-
-This project uses the official iNaturalist API:
-
-```text
-
-https://api.inaturalist.org/v1/observations
-
-```
-
-The project does not scrape individual iNaturalist observation pages. This avoids relying on the HTML structure of the iNaturalist website.
+iNatObsTracker generates a track from observation locations — it is **not** a replacement for a dedicated GPS track recorder. The line between two observations represents a spatial connection, not the actual path traveled. Track accuracy depends on observation count, spatial distribution, GPS accuracy, and timestamp accuracy.
 
 ## License
 
-MIT License
-
-Copyright (c) 2026
-
-See [LICENSE](LICENSE) for details.
+MIT License. Copyright (c) 2026. See [LICENSE](LICENSE) for details.
 
 ## Disclaimer
 
-This project is an independent open-source tool and is not affiliated with or endorsed by iNaturalist.
-
-Please respect the iNaturalist API terms and usage guidelines when using this software.
-
+This project is an independent open-source tool and is not affiliated with or endorsed by iNaturalist. Please respect the iNaturalist API terms and usage guidelines.
