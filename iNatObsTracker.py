@@ -31,7 +31,7 @@ iNatObsTracker
                                        swlat/swlng/nelat/nelng, month）
                                        CLI 参数优先于 URL 提取的参数
 
-日期范围（位置参数，--url 提供 d1 时可省略）：
+日期范围（位置参数，均可省略，省略时默认 1999-01-01 至 2099-01-01）：
     START_DATE [END_DATE]             如 2026-08-13 或 2026-08-13 2026-08-20
 
 照片功能：
@@ -41,6 +41,10 @@ iNatObsTracker
         online  全部使用 iNaturalist 在线 URL，不下载图片。
         offline 下载所有图片到 KMZ，全部使用本地链接。
         mixed   仅下载第一张图片，剩余图片使用在线 URL。
+    --photo-dir DIR 指定下载图片的保存目录（仅 offline/mixed 生效）：
+        默认保存到临时目录并在运行结束后自动清理；
+        指定 DIR 后，下载的图片会保留在该目录中。
+        KMZ 始终内嵌所有已下载的图片，不受 --photo-dir 影响。
     显示上始终只显示第一张，点击“查看更多”内联展开剩余照片。
     每条观察描述包含观察者用户名和图片版权信息。
 
@@ -75,6 +79,7 @@ Usage
 照片：
     --photos 1              照片尺寸，默认 large（0=禁用）
     --mode online|offline|mixed  图片来源模式（默认 online）
+    --photo-dir DIR         下载图片的保存目录（仅 offline/mixed 生效）
 """
 
 import argparse
@@ -98,6 +103,10 @@ REQUEST_TIMEOUT = 30
 MAX_RETRIES = 3
 RETRY_DELAY = 2.0
 REQUEST_DELAY = 0.15
+
+# 日期范围默认值（未指定时使用）
+DEFAULT_START_DATE = "1999-01-01"
+DEFAULT_END_DATE = "2099-01-01"
 
 HEADERS = {
     "User-Agent": "iNatObsTracker/1.0 (https://www.inaturalist.org/)",
@@ -278,13 +287,13 @@ def parse_args():
         "start_date",
         nargs="?",
         default=None,
-        help="Start date, YYYY-MM-DD (optional if --url is provided)",
+        help="Start date, YYYY-MM-DD (optional, default: 1999-01-01)",
     )
     parser.add_argument(
         "end_date",
         nargs="?",
         default=None,
-        help="End date, YYYY-MM-DD. If omitted, same as start date.",
+        help="End date, YYYY-MM-DD (optional, default: 2099-01-01)",
     )
 
     parser.add_argument(
@@ -415,6 +424,18 @@ def parse_args():
             "Photo mode: online=all URLs, no download (default); "
             "offline=download all photos, all local; "
             "mixed=download first photo only, rest use online URLs."
+        ),
+    )
+
+    parser.add_argument(
+        "--photo-dir",
+        default=None,
+        metavar="DIR",
+        help=(
+            "Directory to save downloaded photos (only used when --mode "
+            "is offline or mixed). Default: a temporary directory that is "
+            "cleaned up after the run. If provided, downloaded photos "
+            "persist in DIR. KMZ always embeds the downloaded photos."
         ),
     )
 
@@ -1729,22 +1750,25 @@ def main():
         sys.exit(1)
 
     if not args.start_date:
-        print(
-            "Error: start date is required. "
-            "Provide it as a positional argument or via --url (d1)."
-        )
-        sys.exit(1)
+        start_date = DEFAULT_START_DATE
+    else:
+        try:
+            start_date = validate_date(args.start_date.strip())
+        except ValueError as e:
+            print(f"Error: {e}")
+            sys.exit(1)
+
+    if not args.end_date:
+        end_date = DEFAULT_END_DATE
+    else:
+        try:
+            end_date = validate_date(args.end_date.strip())
+        except ValueError as e:
+            print(f"Error: {e}")
+            sys.exit(1)
 
     try:
-        start_date = validate_date(args.start_date.strip())
-
-        if args.end_date:
-            end_date = validate_date(args.end_date.strip())
-        else:
-            end_date = start_date
-
         validate_date_range(start_date, end_date)
-
     except ValueError as e:
         print(f"Error: {e}")
         sys.exit(1)
@@ -1862,13 +1886,21 @@ def main():
                 "Photos will NOT be downloaded. "
                 "KML will use iNaturalist image URLs."
             )
+            if args.photo_dir:
+                print(
+                    "  (--photo-dir ignored: online mode does not "
+                    "download photos)"
+                )
 
         elif args.photos != 0:
-            temp_directory = tempfile.TemporaryDirectory(
-                prefix="iNatObsTracker_"
-            )
-
-            photo_dir = Path(temp_directory.name) / "photos"
+            if args.photo_dir:
+                # 用户指定了保存目录：图片保留在该目录中
+                photo_dir = Path(args.photo_dir)
+            else:
+                temp_directory = tempfile.TemporaryDirectory(
+                    prefix="iNatObsTracker_"
+                )
+                photo_dir = Path(temp_directory.name) / "photos"
 
             photos_downloaded = download_photos(
                 session=session,
@@ -1981,6 +2013,8 @@ def main():
             print("Download : Disabled (online mode)")
         elif args.photos != 0:
             print(f"Downloaded: {photos_downloaded}")
+            if photo_dir:
+                print(f"Photo dir : {photo_dir.resolve()}")
 
         if points:
             print()
